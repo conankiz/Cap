@@ -1006,6 +1006,8 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::shape::animation(), "Animation"),
         (tr::editor::shape::draw(), "Draw a shape"),
         (tr::editor::shape::toolbar(), "Shapes"),
+        (tr::editor::shape::text_label(), "Text"),
+        (tr::editor::shape::callout_text(), "Type here"),
         (
             tr::editor::shape::draw_hint(),
             "Drag on the preview to draw. Click to place one.",
@@ -1018,6 +1020,7 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::shape::kinds::ellipse(), "Ellipse"),
         (tr::editor::shape::kinds::highlight(), "Highlight"),
         (tr::editor::shape::kinds::badge(), "Step"),
+        (tr::editor::shape::kinds::callout(), "Callout"),
         (tr::editor::shape::heads::filled(), "Filled"),
         (tr::editor::shape::heads::open(), "Open"),
         (tr::editor::shape::heads::double(), "Double"),
