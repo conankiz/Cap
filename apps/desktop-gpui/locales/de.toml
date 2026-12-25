@@ -3388,6 +3388,8 @@ add_shot_with_look = "Einstellung hinzufügen · {look} · {seconds} s"
 paused = "Pausiert"
 saving = "Sichert… {percent} %"
 title = "Zeitleiste"
+tracks_shorter = "Niedrigere Spuren"
+tracks_taller = "Höhere Spuren"
 
 [editor.timeline.empty]
 add_audio = "Audio hinzufügen"

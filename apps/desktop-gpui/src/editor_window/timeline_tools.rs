@@ -129,7 +129,9 @@ impl EditorWindow {
             "x" if alt_only => self.clear_range(window, cx),
             "r" if bare => self.toggle_range_mode(window, cx),
             "q" if bare => self.trim_to_playhead(TrimSide::Start, window, cx),
-            "w" if bare => self.trim_to_playhead(TrimSide::End, window, cx),
+            "w" if bare => self.delete_held(window, cx),
+            "e" if bare => self.split_at_playhead(window, cx),
+            "3" if bare && !self.has_open_menu() => self.zoom_to_fit(window, cx),
             "[" | "{" if alt_only || shift_only => {
                 self.trim_to_playhead(TrimSide::Start, window, cx)
             }
@@ -150,6 +152,14 @@ impl EditorWindow {
             _ => return false,
         }
         true
+    }
+
+    fn delete_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selection.is_some() || !self.range.group.is_empty() {
+            self.delete_selection(window, cx);
+        } else if !self.delete_selected_marker(window, cx) && self.timeline_range().is_some() {
+            self.delete_range(window, cx);
+        }
     }
 
     pub(super) fn timeline_range(&self) -> Option<(f64, f64)> {
@@ -784,7 +794,7 @@ impl EditorWindow {
             .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
             .tooltip(move |_window, cx| {
                 ui::Tooltip::new(&theme, tr::editor::window::timeline_menu::zoom_to_fit())
-                    .keys(["shift", "Z"])
+                    .keys(["3"])
                     .view(cx)
             })
             .child(
@@ -908,7 +918,7 @@ impl EditorWindow {
                     "timeline-menu-split",
                     "icons/scissors.svg",
                     tr::editor::window::clip_menu::split(),
-                    &["C"],
+                    &["E"],
                     can_split,
                     false,
                 )
@@ -942,7 +952,7 @@ impl EditorWindow {
                     "timeline-menu-trim-end",
                     "icons/arrow-right-to-line.svg",
                     tr::editor::window::timeline_menu::trim_end(),
-                    &["W"],
+                    &["shift", "]"],
                     trim_end,
                     false,
                 )
@@ -1018,7 +1028,7 @@ impl EditorWindow {
                         "timeline-menu-delete-range",
                         "icons/trash.svg",
                         tr::editor::window::timeline_menu::delete_range(),
-                        &["backspace"],
+                        &["W"],
                         true,
                         true,
                     )
@@ -1033,7 +1043,7 @@ impl EditorWindow {
                 "timeline-menu-fit",
                 "icons/timeline-fit.svg",
                 tr::editor::window::timeline_menu::zoom_to_fit(),
-                &["shift", "Z"],
+                &["3"],
                 true,
                 false,
             )
@@ -1048,7 +1058,7 @@ impl EditorWindow {
                     "timeline-menu-delete",
                     "icons/trash.svg",
                     tr::editor::window::timeline_menu::delete_selected(),
-                    &["backspace"],
+                    &["W"],
                     true,
                     true,
                 )

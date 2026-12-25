@@ -3388,6 +3388,8 @@ add_shot_with_look = "添加镜头 · {look} · {seconds} 秒"
 paused = "已暂停"
 saving = "保存中… {percent}%"
 title = "时间线"
+tracks_shorter = "减小轨道高度"
+tracks_taller = "增大轨道高度"
 
 [editor.timeline.empty]
 add_audio = "添加音频"

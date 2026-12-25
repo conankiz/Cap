@@ -126,6 +126,7 @@ pub const TRAFFIC_LIGHTS: Option<Point<Pixels>> = Some(point(px(20.), px(20.)));
 /// a constant inside `cap-editor` -- it is a parameter on `start_playback` and
 /// on the `preview_tx` tuple, so the app owns it.
 pub const EDITOR_PREVIEW_FPS: u32 = 60;
+const TIMELINE_KEY_ZOOM: f64 = 1.2;
 
 const PREVIEW_SPEED_BUTTON_WIDTH: f32 = 46.;
 
@@ -913,6 +914,25 @@ pub fn preflight(path: &std::path::Path) -> Result<ProjectSummary, String> {
 
 /// The amount drawn and generated zooms start at: the Default zoom amount
 /// setting, falling back to the default for the project's auto zoom rules.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TimelineViewKey {
+    Zoom(f64),
+    Rows { taller: bool },
+}
+
+fn timeline_view_key(keystroke: &gpui::Keystroke) -> Option<TimelineViewKey> {
+    if keystroke.modifiers.modified() {
+        return None;
+    }
+    match keystroke.key.as_str() {
+        "1" => Some(TimelineViewKey::Zoom(TIMELINE_KEY_ZOOM)),
+        "2" => Some(TimelineViewKey::Zoom(1. / TIMELINE_KEY_ZOOM)),
+        "z" => Some(TimelineViewKey::Rows { taller: false }),
+        "x" => Some(TimelineViewKey::Rows { taller: true }),
+        _ => None,
+    }
+}
+
 fn new_zoom_amount(auto_zoom_version: u32) -> f64 {
     f64::from(crate::store::GeneralSettings::load().zoom_amount_for(auto_zoom_version))
 }
@@ -5302,6 +5322,24 @@ impl EditorWindow {
                 window.refresh();
                 return;
             }
+        }
+
+        if let Some(key) = timeline_view_key(&event.keystroke)
+            && self.project_ready()
+            && !self.has_open_menu()
+            && !ui::text_input_has_focus(window, cx)
+        {
+            cx.stop_propagation();
+            match key {
+                TimelineViewKey::Zoom(factor) => self.zoom_by(factor, self.playhead, cx),
+                TimelineViewKey::Rows { taller } => {
+                    if timeline::resize_rows(taller) {
+                        cx.notify();
+                    }
+                }
+            }
+            window.refresh();
+            return;
         }
 
         if event.is_held {
@@ -11942,7 +11980,15 @@ impl EditorWindow {
             }
             let compact = visible < 72.;
             let button_size = if compact { 18. } else { 22. };
+            let button_bottom = if compact { 4. } else { 6. };
             let button_left = end - button_size - edits::HANDLE_HIT_PX as f32;
+            // A short clip has to keep its middle free to be dragged by; its
+            // menu is still a right-click away.
+            if button_left <= end - visible / 2.
+                && button_bottom + button_size >= timeline::row_height() / 2.
+            {
+                continue;
+            }
             layer = layer.child(
                 div()
                     .id(gpui::ElementId::NamedInteger(
@@ -11951,7 +11997,7 @@ impl EditorWindow {
                     ))
                     .absolute()
                     .left(px(button_left))
-                    .bottom(px(if compact { 4. } else { 6. }))
+                    .bottom(px(button_bottom))
                     .size(px(button_size))
                     .rounded_full()
                     .flex()
@@ -12308,7 +12354,7 @@ impl EditorWindow {
                             "icons/scissors.svg",
                             tr::editor::window::clip_menu::split(),
                             ClipMenuTrailing::Gated(
-                                &["C"],
+                                &["E"],
                                 tr::editor::window::clip_menu::split_hint(),
                             ),
                             can_split,
@@ -12326,14 +12372,14 @@ impl EditorWindow {
                                 "clip-menu-trim-start",
                                 "icons/arrow-left-to-line.svg",
                                 tr::editor::window::timeline_menu::trim_start(),
-                                &["Q"],
+                                &["Q"] as &[&'static str],
                                 edits::TrimSide::Start,
                             ),
                             (
                                 "clip-menu-trim-end",
                                 "icons/arrow-right-to-line.svg",
                                 tr::editor::window::timeline_menu::trim_end(),
-                                &["W"],
+                                &["shift", "]"],
                                 edits::TrimSide::End,
                             ),
                         ]
@@ -12432,7 +12478,7 @@ impl EditorWindow {
                     "icons/trash.svg",
                     tr::editor::window::clip_menu::delete(),
                     ClipMenuTrailing::Gated(
-                        &["backspace"],
+                        &["W"],
                         tr::editor::window::clip_menu::delete_only_clip(),
                     ),
                     can_delete,
@@ -14109,14 +14155,9 @@ impl EditorWindow {
     ) -> impl IntoElement {
         let theme = self.theme;
         let (label, key) = if factor > 1. {
-            (tr::editor::window::transport::zoom_out(), "-")
+            (tr::editor::window::transport::zoom_out(), "1")
         } else {
-            (tr::editor::window::transport::zoom_in(), "+")
-        };
-        let modifier = if cfg!(target_os = "macos") {
-            "meta"
-        } else {
-            "ctrl"
+            (tr::editor::window::transport::zoom_in(), "2")
         };
         div()
             .id(id)
@@ -14131,11 +14172,7 @@ impl EditorWindow {
             .hover(|this| this.bg(Hsla::from(theme.editor.ctl_hover)))
             .active(|this| this.bg(Hsla::from(theme.editor.ctl_active)))
             .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
-            .tooltip(move |_window, cx| {
-                ui::Tooltip::new(&theme, label)
-                    .keys([modifier, key])
-                    .view(cx)
-            })
+            .tooltip(move |_window, cx| ui::Tooltip::new(&theme, label).keys([key]).view(cx))
             .child(
                 svg()
                     .path(icon)
@@ -14266,6 +14303,49 @@ impl EditorWindow {
                                     )),
                                 )
                             })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(2.))
+                            .children((!compact).then(|| {
+                                self.history_button("transport-undo", "icons/undo.svg", true, cx)
+                            }))
+                            .children((!compact).then(|| {
+                                self.history_button("transport-redo", "icons/redo.svg", false, cx)
+                            }))
+                            .child(self.zoom_button(
+                                "transport-zoom-out",
+                                "icons/zoom-out.svg",
+                                1.1,
+                                cx,
+                            ))
+                            .children((!compact).then(|| {
+                                ui::Slider::new(
+                                    "timeline-zoom",
+                                    self.view.transform.slider_fraction(total),
+                                    self.zoom_slider_track.clone(),
+                                )
+                                .row_width(px(110.))
+                                .row_height(px(20.))
+                                .editor(&theme, px(12.), false)
+                                .on_drag_start(cx.listener(
+                                    |this, event: &MouseDownEvent, window, cx| {
+                                        this.zoom_slider_drag = true;
+                                        this.apply_zoom_slider(event.position, window, cx);
+                                    },
+                                ))
+                            }))
+                            .child(self.zoom_button(
+                                "transport-zoom-in",
+                                "icons/zoom-in.svg",
+                                1. / 1.1,
+                                cx,
+                            ))
+                            .child(self.render_fit_button(cx)),
                     ),
             )
             .child(
@@ -14342,30 +14422,7 @@ impl EditorWindow {
                     .items_center()
                     .child(self.render_tool_switch(compact, cx))
                     .child(div().w(px(2.)))
-                    .child(self.render_marker_list_button(compact, cx))
-                    .child(self.header_divider())
-                    // `IconCapZoomOut` -> `updateZoom(zoom * 1.1,
-                    // playbackTime)`; `IconCapZoomIn` -> `zoom / 1.1`
-                    // (`Player.tsx:432-449`).
-                    .child(self.zoom_button("transport-zoom-out", "icons/zoom-out.svg", 1.1, cx))
-                    .children((!compact).then(|| {
-                        ui::Slider::new(
-                            "timeline-zoom",
-                            self.view.transform.slider_fraction(total),
-                            self.zoom_slider_track.clone(),
-                        )
-                        .row_width(px(72.))
-                        .row_height(px(20.))
-                        .editor(&theme, px(12.), false)
-                        .on_drag_start(cx.listener(
-                            |this, event: &MouseDownEvent, window, cx| {
-                                this.zoom_slider_drag = true;
-                                this.apply_zoom_slider(event.position, window, cx);
-                            },
-                        ))
-                    }))
-                    .child(self.zoom_button("transport-zoom-in", "icons/zoom-in.svg", 1. / 1.1, cx))
-                    .child(self.render_fit_button(cx)),
+                    .child(self.render_marker_list_button(compact, cx)),
             )
     }
 
@@ -14442,7 +14499,7 @@ impl EditorWindow {
         _viewport_height: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = self.theme;
+        let theme = crate::theme::Theme::dark();
         self.timeline.waveform_paths.sweep();
         self.timeline_rows_key
             .set(Some(timeline_rows_key(self.view, self.timeline_merged(cx))));
@@ -14482,6 +14539,9 @@ impl EditorWindow {
         }
         if self.blank_start_shown() {
             return self.render_blank_timeline(viewport_width, cx);
+        }
+        if self.drag.is_none() {
+            self.request_timeline_clip_thumbs(cx);
         }
         let live = self.transport.is_some();
 
@@ -14589,7 +14649,7 @@ impl EditorWindow {
         viewport_width: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let theme = self.theme;
+        let theme = crate::theme::Theme::dark();
         let content_width = timeline::content_width(viewport_width);
         let live = self.transport.is_some();
         let playhead_x = timeline::playhead_offset(self.timeline_drawn, content_width);
@@ -14749,16 +14809,12 @@ impl EditorWindow {
         live: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = self.theme;
+        let theme = crate::theme::Theme::dark();
         div()
             .relative()
             .h(px(TIMELINE_HEADER_HEIGHT))
             .flex_none()
-            .child(timeline::render_ruler(
-                &self.theme,
-                self.view,
-                viewport_width,
-            ))
+            .child(timeline::render_ruler(&theme, self.view, viewport_width))
             // `absolute inset-y-0 right-0 z-40` at
             // `left: TRACK_GUTTER - START_SNAP_PX` -- the ruler's scrub
             // surface, which reaches into the snap-to-zero zone so hitting
@@ -14789,21 +14845,21 @@ impl EditorWindow {
                     .absolute()
                     .bottom_0()
                     .left(px(4.))
-                    .max_w(px(TRACK_ICON_WIDTH - 4.))
-                    .h(px(TIMELINE_HEADER_HEIGHT))
+                    .max_w(px(TRACK_ICON_WIDTH - 28.))
+                    .h(px(26.))
                     .flex()
                     .flex_row()
                     .flex_none()
                     .items_center()
                     .justify_start()
-                    .gap(px(6.))
-                    .pl(px(9.))
-                    .pr(px(12.))
+                    .gap(px(4.))
+                    .pl(px(8.))
+                    .pr(px(8.))
                     .rounded(px(8.))
                     .cursor_pointer()
                     .map(|this| add_track_paint(this, &theme))
                     .active(|style| style.opacity(0.8))
-                    .text_size(px(13.))
+                    .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
                     .tooltip(move |_, cx| {
@@ -14831,7 +14887,65 @@ impl EditorWindow {
                         this.open_add_track(window, cx);
                     })),
             )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(TRACK_GUTTER - 30.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .children([true, false].map(|taller| self.row_height_button(taller, cx))),
+            )
             .children(self.render_marker_flags(viewport_width, cx))
+    }
+
+    fn row_height_button(&self, taller: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = crate::theme::Theme::dark();
+        let (id, icon, label, key) = if taller {
+            (
+                "tracks-taller",
+                "icons/chevron-up.svg",
+                tr::editor::timeline::tracks_taller(),
+                "X",
+            )
+        } else {
+            (
+                "tracks-shorter",
+                "icons/chevron-down.svg",
+                tr::editor::timeline::tracks_shorter(),
+                "Z",
+            )
+        };
+        div()
+            .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(18.))
+            .h(px(14.))
+            .rounded(px(3.))
+            .cursor_pointer()
+            .hover(|style| style.bg(Hsla::from(theme.editor.ctl_hover)))
+            .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+            .tooltip(move |_, cx| ui::Tooltip::new(&theme, label).keys([key]).view(cx))
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(12.))
+                    .text_color(Hsla::from(theme.editor.text_2)),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |_, _, window, cx| {
+                if timeline::resize_rows(taller) {
+                    cx.notify();
+                    window.refresh();
+                }
+            }))
+            .into_any_element()
     }
 
     /// The scroll body (`TL/index.tsx:1317-1499`): `relative flex-1 min-h-0`
@@ -14843,8 +14957,9 @@ impl EditorWindow {
         viewport_width: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = self.theme;
+        let theme = crate::theme::Theme::dark();
         let camera3d_preview = self.camera3d_auto_preview();
+        let clip_thumbs = self.timeline_clip_thumbs();
         // The ghost trim and its release animation draw from a patched copy
         // of the model; everything else draws the real one.
         let display = self.display_timeline_model();
@@ -14869,6 +14984,7 @@ impl EditorWindow {
             camera3d_preview: &camera3d_preview,
             camera3d_editing_end: self.sidebar.editing_end_pose,
             key_lane_offer: self.key_lane_offer,
+            clip_thumbs: &clip_thumbs,
         };
         let mut rows = div()
             .flex()
@@ -15999,6 +16115,8 @@ impl Render for EditorWindow {
                                             // `TIMELINE_CARD_BORDER`.
                                             .border_1()
                                             .border_color(gpui::transparent_black())
+                                            .rounded(px(8.))
+                                            .bg(gpui::rgb(timeline::track_color::SURFACE))
                                             .overflow_hidden()
                                             .child(self.timeline_rows_element(cx))
                                             .child(
@@ -18654,7 +18772,7 @@ mod tests {
     #[test]
     fn responsive_editor_hugs_its_rows_and_still_fits_a_short_viewport() {
         // The four-row scratch project: chrome plus four rows and their gaps.
-        assert_eq!(timeline::hug_height(4), 268.);
+        assert_eq!(timeline::hug_height(4), 242.);
         assert_eq!(timeline::hug_height(0), timeline::MIN_HUG_HEIGHT);
         for rows in 1..12usize {
             let hug = timeline::hug_height(rows);
@@ -21230,6 +21348,18 @@ mod tests {
                 false,
                 false
             ));
+        }
+    }
+
+    #[test]
+    fn timeline_view_keys_need_no_modifier() {
+        let key = |text| timeline_view_key(&gpui::Keystroke::parse(text).unwrap());
+        assert!(matches!(key("1"), Some(TimelineViewKey::Zoom(factor)) if factor > 1.));
+        assert!(matches!(key("2"), Some(TimelineViewKey::Zoom(factor)) if factor < 1.));
+        assert_eq!(key("z"), Some(TimelineViewKey::Rows { taller: false }));
+        assert_eq!(key("x"), Some(TimelineViewKey::Rows { taller: true }));
+        for other in ["ctrl-z", "cmd-x", "shift-z", "alt-x", "ctrl-1", "3"] {
+            assert_eq!(key(other), None, "{other}");
         }
     }
 

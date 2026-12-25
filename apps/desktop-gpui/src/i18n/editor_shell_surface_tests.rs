@@ -1073,6 +1073,8 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
             "Switch layouts between your screen and camera",
         ),
         (tr::editor::timeline::paused(), "Paused"),
+        (tr::editor::timeline::tracks_taller(), "Taller tracks"),
+        (tr::editor::timeline::tracks_shorter(), "Shorter tracks"),
         (
             tr::editor::timeline::picker::audio(),
             "Add background music or import your own audio.",

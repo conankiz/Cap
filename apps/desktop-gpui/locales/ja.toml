@@ -3388,6 +3388,8 @@ add_shot_with_look = "ショットを追加 · {look} · {seconds}秒"
 paused = "一時停止中"
 saving = "保存中… {percent}%"
 title = "タイムライン"
+tracks_shorter = "トラックを低く"
+tracks_taller = "トラックを高く"
 
 [editor.timeline.empty]
 add_audio = "音声を追加"

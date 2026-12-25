@@ -33,7 +33,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 
 use cap_rendering::keycaps::{self, KeycapStyle};
@@ -48,7 +51,7 @@ use cap_project::{
 };
 use gpui::{
     AnyElement, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    SharedString, Styled, div, prelude::FluentBuilder, px, svg,
+    SharedString, Styled, StyledImage, div, prelude::FluentBuilder, px, svg,
 };
 
 use crate::{
@@ -71,10 +74,10 @@ pub const TIMELINE_BOTTOM_PADDING: f32 = 11.;
 pub const TRACK_GUTTER_GAP: f32 = 8.;
 pub const TRACK_GUTTER: f32 = 136.;
 pub const TRACK_ICON_WIDTH: f32 = TRACK_GUTTER - TRACK_GUTTER_GAP;
-pub const TIMELINE_HEADER_HEIGHT: f32 = 26.;
-/// The playhead hangs from the ruler's baseline, which is the header's bottom
-/// edge measured from the card's padding box.
-pub const PLAYHEAD_TOP_OFFSET: f32 = TIMELINE_TOP_PADDING + TIMELINE_HEADER_HEIGHT;
+pub const TIMELINE_HEADER_HEIGHT: f32 = 34.;
+/// The playhead's head sits on the ruler's ticks, clear of the timecodes under
+/// them.
+pub const PLAYHEAD_TOP_OFFSET: f32 = TIMELINE_TOP_PADDING + 6.;
 /// The snap-to-zero zone at the timeline's origin (`TL/index.tsx:68, 826`).
 pub const START_SNAP_PX: f64 = 10.;
 
@@ -86,11 +89,29 @@ pub const TIMELINE_SLOT_PADDING: f32 = 8.;
 /// the timeline is computed over a column four pixels narrower than the ruler's.
 pub const SCROLL_BODY_PADDING_RIGHT: f32 = 4.;
 
-pub const TRACK_HEIGHT: f32 = 48.;
+pub const TRACK_HEIGHT: f32 = 44.;
+pub const MIN_TRACK_HEIGHT: f32 = 28.;
+pub const MAX_TRACK_HEIGHT: f32 = 84.;
+pub const TRACK_HEIGHT_STEP: f32 = 8.;
+static ROW_HEIGHT: AtomicU32 = AtomicU32::new(TRACK_HEIGHT as u32);
+
+pub fn row_height() -> f32 {
+    ROW_HEIGHT.load(Ordering::Relaxed) as f32
+}
+
+pub fn resize_rows(taller: bool) -> bool {
+    let step = if taller {
+        TRACK_HEIGHT_STEP
+    } else {
+        -TRACK_HEIGHT_STEP
+    };
+    let next = (row_height() + step).clamp(MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT) as u32;
+    ROW_HEIGHT.swap(next, Ordering::Relaxed) != next
+}
 pub(crate) const CLIP_GRAB_STRIP_HEIGHT: f32 = 16.;
-pub const TRACK_ROW_GAP: f32 = 8.;
+pub const TRACK_ROW_GAP: f32 = 2.;
 /// The radius of the band a row draws across its gutter and lane.
-pub const TRACK_BAND_RADIUS: f32 = 8.;
+pub const TRACK_BAND_RADIUS: f32 = 2.;
 /// The gap between the ruler's baseline and the first track row. It is not the
 /// row gap: the ruler's ticks already hang into their own strip.
 pub const TIMELINE_HEADER_GAP: f32 = 4.;
@@ -111,13 +132,16 @@ pub const MIN_HUG_HEIGHT: f32 = TIMELINE_CHROME_HEIGHT + TRACK_HEIGHT;
 /// being what decides how many there are.
 pub fn hug_height(rows: usize) -> f32 {
     let rows = rows.max(1) as f32;
-    TIMELINE_CHROME_HEIGHT + rows * TRACK_HEIGHT + (rows - 1.) * TRACK_ROW_GAP
+    TIMELINE_CHROME_HEIGHT + rows * row_height() + (rows - 1.) * TRACK_ROW_GAP
 }
 
-/// The ruler's ticks hang from the baseline: whole seconds are labelled and
-/// long, half seconds are short.
-const RULER_MAJOR_TICK: f32 = 8.;
-const RULER_MINOR_TICK: f32 = 5.;
+const RULER_LABEL_HEIGHT: f32 = 14.;
+const RULER_MAJOR_TICK: f32 = 15.;
+const RULER_MIDDLE_TICK: f32 = 10.;
+const RULER_MINOR_TICK: f32 = 6.;
+const RULER_SUBDIVISIONS: usize = 10;
+const MAX_RULER_TICKS: usize = 512;
+const TIMECODE_FPS: u64 = 60;
 /// The gutter cell: a 22px tile at 4px of left padding, then the label.
 const TRACK_TILE_SIZE: f32 = 26.;
 /// Room kept right of the label for the lane's delete button, which sits
@@ -129,8 +153,9 @@ const HOLD_INSET_X: f32 = 3.;
 const HOLD_INSET_Y: f32 = 6.;
 /// The segment's radius, its left accent bar and the content inset that clears
 /// it (`0 10px 0 13px`).
-const SEGMENT_RADIUS: f32 = 10.;
+const SEGMENT_RADIUS: f32 = 3.;
 const SEGMENT_PADDING_RIGHT: f32 = 10.;
+const THUMB_INSET: f32 = 4.;
 /// The selected 3D shot's pose dots: 6px, 5px inside each edge, so the resize
 /// handles still own the outer pixels.
 pub const CAMERA3D_POSE_DOT: f32 = 6.;
@@ -174,7 +199,7 @@ pub fn new_segment_min_duration(secs_per_pixel: f64) -> f64 {
 /// to take in the card's bottom-right corner.
 const MINIMAP_MIN_CHIP_WIDTH: f32 = 20.;
 pub const MINIMAP_HEIGHT: f32 = 10.;
-pub const MINIMAP_BAR_HEIGHT: f32 = 4.;
+pub const MINIMAP_BAR_HEIGHT: f32 = 7.;
 
 /// The edge fade (`TL/index.tsx:1103-1106`).
 
@@ -183,7 +208,9 @@ pub const MINIMAP_BAR_HEIGHT: f32 = 4.;
 // ---------------------------------------------------------------------------
 
 pub mod track_color {
-    pub const CLIP: u32 = 0x3065c8;
+    pub const CLIP: u32 = 0x46586b;
+    pub const SURFACE: u32 = 0x171b1e;
+    pub const GUTTER: u32 = 0x2b323a;
     pub const ZOOM: u32 = 0x6c50de;
     pub const CAPTION: u32 = 0x0a6ea9;
     pub const KEYBOARD: u32 = 0xb44b0b;
@@ -211,38 +238,17 @@ fn seg_fill(theme: &Theme, color: Hsla) -> Hsla {
 }
 
 fn seg_fill_sheen(theme: &Theme, color: Hsla) -> gpui::Background {
-    let (top, bottom) = theme.editor.seg_gradient(gpui::Rgba::from(color));
-    gpui::linear_gradient(
-        180.,
-        gpui::linear_color_stop(top, 0.),
-        gpui::linear_color_stop(bottom, 1.),
-    )
+    seg_fill(theme, color).into()
 }
 
 fn seg_gloss() -> Vec<gpui::BoxShadow> {
-    vec![
-        gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 1., 0.2),
-            offset: gpui::point(px(0.), px(1.)),
-            blur_radius: px(0.),
-            spread_radius: px(0.),
-            inset: true,
-        },
-        gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 1., 0.1),
-            offset: gpui::point(px(0.), px(-10.)),
-            blur_radius: px(14.),
-            spread_radius: px(-6.),
-            inset: true,
-        },
-        gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 1., 0.12),
-            offset: gpui::point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(1.),
-            inset: true,
-        },
-    ]
+    vec![gpui::BoxShadow {
+        color: gpui::hsla(0., 0., 1., 0.12),
+        offset: gpui::point(px(0.), px(1.)),
+        blur_radius: px(0.),
+        spread_radius: px(0.),
+        inset: true,
+    }]
 }
 
 /// The segment's own colour glowing under it: soft on hover, fuller once
@@ -561,6 +567,18 @@ pub fn format_time(seconds: f64) -> String {
     } else {
         format!("{minutes}:{secs:02}")
     }
+}
+
+pub fn format_timecode(seconds: f64) -> String {
+    let frames = (seconds.max(0.0) * TIMECODE_FPS as f64).round() as u64;
+    let total = frames / TIMECODE_FPS;
+    format!(
+        "{}:{:02}:{:02};{:02}",
+        total / 3600,
+        total / 60 % 60,
+        total % 60,
+        frames % TIMECODE_FPS
+    )
 }
 
 /// The *other* `formatTime`, the clip track's own (`TL/ClipTrack.tsx:129-141`):
@@ -1586,7 +1604,7 @@ impl TimelineModel {
     }
 
     pub fn track_height(&self) -> f32 {
-        TRACK_HEIGHT
+        row_height()
     }
 
     fn segments_for(&self, row: TrackRow) -> &[Segment] {
@@ -2245,6 +2263,7 @@ pub struct SegmentUi<'a> {
     /// What the empty keyboard lane offers: the recording's keys, the typing
     /// showing shortcuts only hides, or keys typed in by hand.
     pub key_lane_offer: crate::editor_tabs::KeyLaneOffer,
+    pub clip_thumbs: &'a [Option<Arc<gpui::RenderImage>>],
 }
 
 impl SegmentUi<'_> {
@@ -2344,22 +2363,14 @@ pub fn track_tile(theme: &Theme, kind: TrackKind) -> gpui::Div {
 /// `TimelineMarkings` (`TL/index.tsx:1554-1606`).
 ///
 fn ruler_labels(transform: Transform, secs_per_pixel: f64, resolution: f64) -> (f64, f64) {
-    let width = format_time(transform.position + transform.zoom).len() as f64 * 7.;
-    let major = if resolution.fract() == 0. {
-        resolution
-    } else {
-        resolution * 2.
-    };
-    // The origin is left-aligned, so it needs another half label before the next centre.
-    let step = ((width * 1.5 + 4.) * secs_per_pixel / major).ceil().max(1.);
-    (width, step * major)
+    let width = format_timecode(transform.position + transform.zoom).len() as f64 * 6.5;
+    let step = ((width + 24.) * secs_per_pixel / resolution).ceil().max(1.);
+    (width, step * resolution)
 }
 
-/// The tick ladder walks from `position - (position % resolution)`, so the
-/// marks are absolute times on the resolution grid rather than offsets from
-/// the viewport -- panning slides them, zooming re-resolves them. Labels appear
-/// only on whole seconds, and the origin's label is left-anchored so it does
-/// not overhang into the icon gutter.
+/// Timecodes sit under their tick, starting at it, with ten finer ticks from
+/// one to the next. Marks are absolute times, so panning slides them and
+/// zooming re-resolves them.
 pub fn render_ruler(theme: &Theme, view: TimelineView, viewport_width: f32) -> AnyElement {
     let transform = view.transform;
     let resolution = marking_resolution(transform.zoom);
@@ -2367,62 +2378,46 @@ pub fn render_ruler(theme: &Theme, view: TimelineView, viewport_width: f32) -> A
     let strip_width = f64::from(ruler_width(viewport_width));
     let (label_width, label_interval) = ruler_labels(transform, secs_per_pixel, resolution);
 
-    let count = (2. + (transform.zoom + 5.) / resolution).ceil().max(0.) as usize;
-    let offset = transform.position % resolution;
-    let tick = Hsla::from(theme.editor.line_strong);
-    let label = Hsla::from(theme.editor.text_3);
-
+    let tick = Hsla::from(theme.editor.text_3);
+    let label = Hsla::from(theme.editor.text_2);
     let mut body = div().relative().flex_1().h_full().ml(px(TRACK_GUTTER));
 
-    // The source renders every mark and hides the negative ones with
-    // `visibility`, which costs nothing there and would cost an element here.
-    for index in 0..count.min(512) {
-        let second = transform.position - offset + index as f64 * resolution;
-        if second < 0. {
-            continue;
-        }
+    let step = label_interval / RULER_SUBDIVISIONS as f64;
+    let first = (transform.position / step).ceil().max(0.) as u64;
+    for index in (first..).take(MAX_RULER_TICKS) {
+        let second = index as f64 * step;
         let x = (second - transform.position) / secs_per_pixel;
         if x > strip_width {
             break;
         }
-        let major = second % 1. == 0.;
-        let label_left = if second == 0. {
-            x
-        } else {
-            x - label_width / 2.
+        let place = index as usize % RULER_SUBDIVISIONS;
+        let (height, opacity) = match place {
+            0 => (RULER_MAJOR_TICK, 0.9),
+            place if place == RULER_SUBDIVISIONS / 2 => (RULER_MIDDLE_TICK, 0.7),
+            _ => (RULER_MINOR_TICK, 0.5),
         };
-        let show_label = second % label_interval == 0.
-            && label_left >= 0.
-            && label_left + label_width <= strip_width;
         body = body.child(
             div()
                 .absolute()
                 .left(px(x as f32))
-                .bottom_0()
+                .bottom(px(RULER_LABEL_HEIGHT))
                 .w(px(1.))
-                .h(px(if major {
-                    RULER_MAJOR_TICK
-                } else {
-                    RULER_MINOR_TICK
-                }))
-                .bg(tick)
-                .when(show_label, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .bottom(px(10.))
-                            .left(px((label_left - x) as f32))
-                            .w(px(label_width as f32))
-                            .flex()
-                            .when(second != 0., |this| this.justify_center())
-                            .text_size(px(11.))
-                            .line_height(px(13.))
-                            .font_features(tabular_numerals())
-                            .text_color(label)
-                            .child(format_time(second)),
-                    )
-                }),
+                .h(px(height))
+                .bg(tick.opacity(opacity)),
         );
+        if place == 0 && x + label_width <= strip_width {
+            body = body.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(px(x as f32))
+                    .text_size(px(11.))
+                    .line_height(px(13.))
+                    .font_features(tabular_numerals())
+                    .text_color(label)
+                    .child(format_timecode(second)),
+            );
+        }
     }
 
     div()
@@ -2552,7 +2547,7 @@ pub fn render_minimap(
         .overflow_hidden()
         .rounded(px(2.))
         .bg(Hsla::from(theme.editor.ctl_active))
-        .when(!zoomed_in, |this| this.opacity(0.));
+        .when(!zoomed_in, |this| this.opacity(0.5));
 
     for offset in &model.clip_boundaries {
         if *offset <= 0. || *offset >= total {
@@ -2638,6 +2633,7 @@ pub fn render_row(
                 .w(px(TRACK_GUTTER))
                 .flex_none()
                 .relative()
+                .bg(Hsla::from(gpui::rgb(track_color::GUTTER)))
                 .child(track_chip(theme, row.kind)),
         )
         .child(
@@ -2647,6 +2643,15 @@ pub fn render_row(
                 .overflow_hidden()
                 .min_w_0()
                 .rounded_r(px(TRACK_BAND_RADIUS))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(1.))
+                        .bg(Hsla::from(theme.editor.line)),
+                )
                 .child(render_track_content(
                     theme,
                     model,
@@ -2825,6 +2830,9 @@ fn render_track_content(
             ui.split_mode,
             ui.marker_mode,
             ui.camera3d_editing_end,
+            (row.kind == TrackKind::Clip)
+                .then(|| ui.clip_thumbs.get(index).cloned().flatten())
+                .flatten(),
         ));
     }
 
@@ -3406,6 +3414,7 @@ fn render_segment(
     split_mode: bool,
     marker_mode: bool,
     camera3d_editing_end: bool,
+    thumb: Option<Arc<gpui::RenderImage>>,
 ) -> AnyElement {
     let placing = split_mode || marker_mode;
     let color = if matches!(segment.detail, SegmentDetail::Clip { muted: true, .. }) {
@@ -3527,6 +3536,30 @@ fn render_segment(
         }
         _ => (visible_width, center_x),
     };
+    let thumb_width = (height - THUMB_INSET * 2.) * 16. / 9.;
+    let has_holds =
+        matches!(&segment.detail, SegmentDetail::Clip { holds, .. } if !holds.is_empty());
+    let thumb = thumb.filter(|_| !has_holds && visible_width as f32 > thumb_width + 90.);
+    let lead = if let Some(image) = thumb {
+        fill = fill.child(
+            div()
+                .absolute()
+                .top(px(THUMB_INSET))
+                .left(px((-x).max(0.) + THUMB_INSET))
+                .w(px(thumb_width))
+                .h(px(height - THUMB_INSET * 2.))
+                .rounded(px(2.))
+                .overflow_hidden()
+                .child(
+                    gpui::img(image)
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Cover),
+                ),
+        );
+        Some(f64::from(thumb_width + THUMB_INSET))
+    } else {
+        (kind == TrackKind::Clip && !has_holds).then_some(0.)
+    };
     fill = fill.child(render_label(
         theme,
         color,
@@ -3534,6 +3567,7 @@ fn render_segment(
         label_width,
         label_center,
         kind,
+        lead,
     ));
 
     // The audio track's fade envelopes (`FadeControl`,
@@ -4263,6 +4297,7 @@ fn render_label(
     visible_width: f64,
     center_x: f64,
     kind: TrackKind,
+    lead: Option<f64>,
 ) -> impl IntoElement {
     if let SegmentDetail::Keyboard { text, typed, keys } = &segment.detail {
         return render_key_label(theme, color, text, *typed, keys, visible_width, center_x);
@@ -4296,6 +4331,7 @@ fn render_label(
     } else {
         (5., 5.)
     };
+    let pad_left = pad_left + lead.unwrap_or(0.);
     let max_width = (visible_width - pad_left - pad_right).max(0.);
     let left = center_x - visible_width / 2. + pad_left;
 
@@ -4308,7 +4344,7 @@ fn render_label(
             .w(px(max_width as f32))
             .flex()
             .items_center()
-            .justify_center()
+            .when(lead.is_none(), |this| this.justify_center())
             .overflow_hidden()
             .child(body),
     )
@@ -5120,6 +5156,10 @@ mod tests {
         assert_eq!(format_time(5400.), "1:30:00");
         assert_eq!(format_time(36000.), "10:00:00");
         assert_eq!(format_time(-3.), "0:00");
+        assert_eq!(format_timecode(0.), "0:00:00;00");
+        assert_eq!(format_timecode(0.5), "0:00:00;30");
+        assert_eq!(format_timecode(3661.25), "1:01:01;15");
+        assert_eq!(format_timecode(59.9999), "0:01:00;00");
     }
 
     #[test]
@@ -5173,9 +5213,8 @@ mod tests {
                 for viewport in [512., 800., 1024., 1536.] {
                     let scale = transform.secs_per_pixel(content_width(viewport));
                     let (width, interval) = ruler_labels(transform, scale, grid);
-                    assert_eq!(interval.fract(), 0.);
                     assert_eq!(interval % grid, 0.);
-                    assert!(interval / scale >= 1.5 * width + 4.);
+                    assert!(interval / scale >= width + 24.);
                 }
             }
         }
@@ -5188,8 +5227,8 @@ mod tests {
             )
             .1
         };
-        assert_eq!(interval(512.), 3.);
-        assert_eq!(interval(1024.), 1.);
+        assert_eq!(interval(512.), 5.);
+        assert_eq!(interval(1024.), 2.);
     }
 
     #[test]
@@ -7282,7 +7321,7 @@ mod tests {
                             - rounded_corner_inset(
                                 local_x,
                                 width as f64,
-                                (width as f64 / 2.).min(8.),
+                                (width as f64 / 2.).min(f64::from(SEGMENT_RADIUS)),
                             );
                         assert!(
                             y <= bottom + 0.05,

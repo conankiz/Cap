@@ -3388,6 +3388,8 @@ add_shot_with_look = "Ajouter un plan · {look} · {seconds} s"
 paused = "En pause"
 saving = "Sauvegarde… {percent} %"
 title = "Timeline"
+tracks_shorter = "Pistes plus basses"
+tracks_taller = "Pistes plus hautes"
 
 [editor.timeline.empty]
 add_audio = "Ajouter de l'audio"

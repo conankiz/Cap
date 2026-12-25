@@ -3390,6 +3390,8 @@ add_shot_with_look = { text = "Add shot · {look} · {seconds}s", context = "Gho
 paused = "Paused"
 saving = { text = "Saving… {percent}%", context = "Label above the timeline while the stopped recording is being saved. {percent} is a whole number. Must fit the track label column.", max_px = 124, size = 12 }
 title = { text = "Timeline", context = "Label above the timeline while the editor is still preparing the recording." }
+tracks_shorter = "Shorter tracks"
+tracks_taller = "Taller tracks"
 
 [editor.timeline.empty]
 add_audio = "Add audio"

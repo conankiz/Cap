@@ -456,6 +456,13 @@ const CLIP_CARD_GAP: f32 = 8.;
 /// which is constant per window.
 type ThumbKey = (u32, i64);
 
+fn thumb_key(segment: &TimelineSegment) -> ThumbKey {
+    (
+        segment.recording_clip,
+        (segment.start * 1000.0).round() as i64,
+    )
+}
+
 enum ClipThumb {
     Loading,
     Ready(Arc<RenderImage>),
@@ -862,6 +869,38 @@ impl EditorWindow {
         .detach();
     }
 
+    fn clip_is_audio_only(&self, recording_clip: u32) -> bool {
+        self.instance.as_ref().is_some_and(|instance| {
+            instance
+                .render_constants
+                .meta
+                .segment_is_audio_only(recording_clip as usize)
+        })
+    }
+
+    pub(crate) fn request_timeline_clip_thumbs(&mut self, cx: &mut Context<Self>) {
+        let wanted: Vec<(ThumbKey, f64)> = self
+            .clip_segments()
+            .iter()
+            .map(|segment| (thumb_key(segment), segment.start))
+            .filter(|(key, _)| !self.clips.thumbs.contains_key(key))
+            .filter(|(key, _)| !self.clip_is_audio_only(key.0))
+            .collect();
+        for (key, start) in wanted {
+            self.request_clip_thumbnail(key, start, cx);
+        }
+    }
+
+    pub(crate) fn timeline_clip_thumbs(&self) -> Vec<Option<Arc<RenderImage>>> {
+        self.clip_segments()
+            .iter()
+            .map(|segment| match self.clips.thumbs.get(&thumb_key(segment)) {
+                Some(ClipThumb::Ready(image)) => Some(image.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     // -- The sidebar ------------------------------------------------------------
 
     /// The Clips tab's body, under the panel's switcher: the header row with
@@ -1021,16 +1060,8 @@ impl EditorWindow {
         let show_bottom_bar =
             dragging && index == count - 1 && self.clips.drop_index == Some(count);
 
-        let audio_only = self.instance.as_ref().is_some_and(|instance| {
-            instance
-                .render_constants
-                .meta
-                .segment_is_audio_only(segment.recording_clip as usize)
-        });
-        let thumb_key: ThumbKey = (
-            segment.recording_clip,
-            (segment.start * 1000.0).round() as i64,
-        );
+        let audio_only = self.clip_is_audio_only(segment.recording_clip);
+        let thumb_key = thumb_key(segment);
         let thumb = match self.clips.thumbs.get(&thumb_key) {
             Some(ClipThumb::Ready(image)) => Some(image.clone()),
             _ => None,

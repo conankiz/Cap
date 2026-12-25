@@ -3388,6 +3388,8 @@ add_shot_with_look = "शॉट जोड़ें · {look} · {seconds} से
 paused = "रुका हुआ"
 saving = "सहेज रहा… {percent}%"
 title = "टाइमलाइन"
+tracks_shorter = "छोटे ट्रैक"
+tracks_taller = "ऊँचे ट्रैक"
 
 [editor.timeline.empty]
 add_audio = "ऑडियो जोड़ें"

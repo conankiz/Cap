@@ -3388,6 +3388,8 @@ add_shot_with_look = "Añadir toma · {look} · {seconds} s"
 paused = "En pausa"
 saving = "Guardando… {percent} %"
 title = "Línea de tiempo"
+tracks_shorter = "Pistas más bajas"
+tracks_taller = "Pistas más altas"
 
 [editor.timeline.empty]
 add_audio = "Añadir audio"
