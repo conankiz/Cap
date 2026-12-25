@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     name: ${{ matrix.name }}
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -17,9 +17,11 @@ jobs:
         include:
           - name: Apple silicon
             target: aarch64-apple-darwin
+            runner: macos-26
             artifact: Cap-macOS-Apple-silicon
           - name: Intel
             target: x86_64-apple-darwin
+            runner: macos-15-intel
             artifact: Cap-macOS-Intel
     env:
       RUST_TARGET_TRIPLE: ${{ matrix.target }}
