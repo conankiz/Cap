@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use cap_project::{ShapeArrowHead, ShapeKind, arrow_head_size};
+use cap_project::{ShapeArrowHead, ShapeKind, arrow_head_size, callout_tail_base};
 use wgpu::util::DeviceExt;
 
 use super::TextLayer;
@@ -23,6 +23,10 @@ const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array!
 const KIND_LINE: f32 = 0.0;
 const KIND_RECT: f32 = 1.0;
 const KIND_ELLIPSE: f32 = 2.0;
+const KIND_CALLOUT: f32 = 3.0;
+
+const CALLOUT_PADDING: f32 = 0.4;
+const CALLOUT_LINE_HEIGHT: f32 = 1.25;
 
 const HEAD_NONE: f32 = 0.0;
 const HEAD_FILLED: f32 = 1.0;
@@ -173,6 +177,55 @@ pub(crate) fn shape_instance(shape: &PreparedShape) -> Option<ShapeInstance> {
                 shadow,
             }
         }
+        ShapeKind::Callout => {
+            let [left, top, right, bottom] = shape.rect();
+            let half = [(right - left) * 0.5, (bottom - top) * 0.5];
+            let center = [(left + right) * 0.5, (top + bottom) * 0.5];
+            let shown = smoothstep(0.0, 1.0, draw);
+            let mut stroke = stroke;
+            stroke[3] *= shown;
+            let fill = shape.fill.map_or([0.0; 4], |[r, g, b, a]| {
+                let a = a * alpha * shown;
+                [r * a, g * a, b * a, a]
+            });
+            if fill[3] <= 0.0 && stroke[3] <= 0.0 {
+                return None;
+            }
+            let radius = shape
+                .corner_radius
+                .clamp(0.0, half[0].min(half[1]).max(0.0));
+            let tip = shape
+                .callout
+                .as_ref()
+                .map_or(center, |callout| callout.tail);
+            let point = |[x, y]: [f32; 2]| (f64::from(x), f64::from(y));
+            let base = callout_tail_base(point(center), point(half), point(tip), f64::from(radius));
+            let (head, tail, tip) = match base {
+                Some([a, b]) => (
+                    [tip[0], tip[1], a.0 as f32, a.1 as f32],
+                    [b.0 as f32, b.1 as f32, 1.0, 0.0],
+                    tip,
+                ),
+                None => ([0.0; 4], [0.0; 4], center),
+            };
+            let pad = width * 0.5 + 2.0 + shadow_pad;
+            ShapeInstance {
+                quad: [
+                    left.min(tip[0]) - pad,
+                    top.min(tip[1]) - pad,
+                    right.max(tip[0]) + pad,
+                    bottom.max(tip[1]) + pad,
+                ],
+                geometry: [center[0], center[1], half[0], half[1]],
+                head,
+                tail,
+                dir: [0.0; 4],
+                stroke,
+                fill,
+                params: [KIND_CALLOUT, width, radius, 1.0],
+                shadow,
+            }
+        }
         ShapeKind::Rectangle | ShapeKind::Ellipse | ShapeKind::Highlight | ShapeKind::Badge => {
             let [left, top, right, bottom] = shape.rect();
             let half = [(right - left) * 0.5, (bottom - top) * 0.5];
@@ -248,6 +301,60 @@ pub(crate) fn badge_label(shape: &PreparedShape) -> Option<PreparedText> {
         wipe: 1.0,
         stagger_in: None,
         stagger_out: None,
+        fit_box: false,
+    })
+}
+
+pub(crate) fn callout_label(shape: &PreparedShape) -> Option<PreparedText> {
+    let callout = shape.callout.as_ref()?;
+    let alpha = shape.alpha.clamp(0.0, 1.0) * smoothstep(0.3, 1.0, shape.draw);
+    let scale = callout.scale;
+    if callout.text.trim().is_empty() || alpha <= 0.0 || scale <= 0.0 {
+        return None;
+    }
+    let [left, top, right, bottom] = shape.rect();
+    let center = [(left + right) * 0.5, (top + bottom) * 0.5];
+    let half = [(right - left) * 0.5 / scale, (bottom - top) * 0.5 / scale];
+    let inset = shape.stroke_width / scale * 0.5;
+    let pad = callout.font_size * CALLOUT_PADDING + inset;
+    let inner = [
+        (half[0] - pad).max(half[0] * 0.5),
+        (half[1] - pad * 0.5).max(half[1] * 0.5),
+    ];
+    if inner[0] < 1.0 || inner[1] < 1.0 {
+        return None;
+    }
+    let [r, g, b] = callout.text_color;
+    Some(PreparedText {
+        track: shape.track,
+        content: callout.text.clone(),
+        bounds: [
+            center[0] - inner[0],
+            center[1] - inner[1],
+            center[0] + inner[0],
+            center[1] + inner[1],
+        ],
+        color: [r, g, b, 1.0],
+        background_color: None,
+        font_family: "sans-serif".to_string(),
+        font_size: callout.font_size,
+        font_weight: 600.0,
+        italic: false,
+        opacity: alpha,
+        align: cap_project::TextAlign::Center,
+        letter_spacing: 0.0,
+        line_height: CALLOUT_LINE_HEIGHT,
+        shadow: 0.0,
+        offset: [0.0, 0.0],
+        scale,
+        stroke: None,
+        glow: 0.0,
+        gradient_color: None,
+        background_style: Default::default(),
+        wipe: 1.0,
+        stagger_in: None,
+        stagger_out: None,
+        fit_box: true,
     })
 }
 
@@ -372,6 +479,7 @@ impl ShapeLayer {
             }
             self.instances.push(instance);
             self.label_texts.extend(badge_label(shape));
+            self.label_texts.extend(callout_label(shape));
         }
 
         if !self.instances.is_empty() {
@@ -473,7 +581,39 @@ mod tests {
             draw: 1.0,
             unit: 1.0,
             number: 3,
+            callout: (kind == ShapeKind::Callout).then(|| crate::shape::PreparedCallout {
+                tail: [150.0, 300.0],
+                text: "Click here".into(),
+                text_color: [1.0; 3],
+                font_size: 20.0,
+                scale: 1.0,
+            }),
         }
+    }
+
+    #[test]
+    fn callout_quads_reach_their_tail() {
+        let mut shape = prepared(ShapeKind::Callout);
+        let instance = shape_instance(&shape).unwrap();
+        assert!(instance.quad[3] >= 303.0);
+        assert_eq!(&instance.head[..2], &[150.0, 300.0]);
+        assert_eq!(instance.tail[2], 1.0);
+        shape.callout.as_mut().unwrap().tail = [200.0, 150.0];
+        let folded = shape_instance(&shape).unwrap();
+        assert_eq!(folded.tail[2], 0.0);
+        assert!(folded.quad[3] < 210.0);
+    }
+
+    #[test]
+    fn callout_labels_sit_in_the_box_and_skip_empty_text() {
+        let mut shape = prepared(ShapeKind::Callout);
+        let label = callout_label(&shape).unwrap();
+        assert!(label.fit_box);
+        assert!(label.bounds[0] > 100.0 && label.bounds[2] < 300.0);
+        assert!(label.bounds[1] > 100.0 && label.bounds[3] < 200.0);
+        shape.callout.as_mut().unwrap().text = "  ".into();
+        assert!(callout_label(&shape).is_none());
+        assert!(callout_label(&prepared(ShapeKind::Badge)).is_none());
     }
 
     #[test]

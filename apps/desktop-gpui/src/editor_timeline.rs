@@ -4890,6 +4890,7 @@ pub fn shape_kind_icon(kind: ShapeKind) -> &'static str {
         ShapeKind::Ellipse => "icons/circle.svg",
         ShapeKind::Highlight => "icons/highlighter.svg",
         ShapeKind::Badge => "icons/circle-number.svg",
+        ShapeKind::Callout => "icons/message-bubble.svg",
     }
 }
 
@@ -4901,12 +4902,13 @@ pub fn shape_kind_label(kind: ShapeKind) -> &'static str {
         ShapeKind::Ellipse => tr::editor::shape::kinds::ellipse(),
         ShapeKind::Highlight => tr::editor::shape::kinds::highlight(),
         ShapeKind::Badge => tr::editor::shape::kinds::badge(),
+        ShapeKind::Callout => tr::editor::shape::kinds::callout(),
     }
 }
 
 fn shape_swatch(segment: &cap_project::ShapeSegment) -> Hsla {
     let fill_first = match segment.kind {
-        ShapeKind::Highlight | ShapeKind::Badge => segment.fill,
+        ShapeKind::Highlight | ShapeKind::Badge | ShapeKind::Callout => segment.fill,
         _ => segment.fill && segment.stroke_width <= 0.,
     };
     let color = if fill_first {

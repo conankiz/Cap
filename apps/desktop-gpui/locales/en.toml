@@ -3361,6 +3361,8 @@ toolbar = "Shapes"
 draw_hint = "Drag on the preview to draw. Click to place one."
 decrease = "Decrease"
 increase = "Increase"
+text_label = { text = "Text", context = "Toolbar button that adds text, and the heading above a callout's text." }
+callout_text = { text = "Type here", context = "The words a new callout starts with, selected so typing replaces them." }
 
 [editor.shape.kinds]
 arrow = "Arrow"
@@ -3369,6 +3371,7 @@ rectangle = "Rectangle"
 ellipse = "Ellipse"
 highlight = "Highlight"
 badge = { text = "Step", context = "A numbered circle marking a step in a tutorial." }
+callout = { text = "Callout", context = "A speech bubble with a pointer, used to explain part of the screen." }
 
 [editor.shape.heads]
 filled = "Filled"

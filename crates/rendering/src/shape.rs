@@ -1,6 +1,7 @@
 use cap_project::{
-    SHAPE_MAX_ANIMATION_DURATION, SHAPE_MAX_CORNER_RADIUS, SHAPE_MAX_STROKE_WIDTH,
-    SHAPE_REFERENCE_HEIGHT, ShapeAnimation, ShapeArrowHead, ShapeKind, ShapeSegment, XY,
+    SHAPE_MAX_ANIMATION_DURATION, SHAPE_MAX_CORNER_RADIUS, SHAPE_MAX_FONT_SIZE,
+    SHAPE_MAX_STROKE_WIDTH, SHAPE_MIN_FONT_SIZE, SHAPE_REFERENCE_HEIGHT, ShapeAnimation,
+    ShapeArrowHead, ShapeKind, ShapeSegment, XY,
 };
 
 /// One visible shape for one frame, in output pixels with its animations
@@ -22,6 +23,19 @@ pub struct PreparedShape {
     pub draw: f32,
     pub unit: f32,
     pub number: u32,
+    pub callout: Option<PreparedCallout>,
+}
+
+/// The parts only a callout has. `scale` is the scale animation, already in
+/// the shape's geometry and `tail`, but not in `font_size`, so its text wraps
+/// the same way on every frame of the animation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedCallout {
+    pub tail: [f32; 2],
+    pub text: String,
+    pub text_color: [f32; 3],
+    pub font_size: f32,
+    pub scale: f32,
 }
 
 impl PreparedShape {
@@ -237,9 +251,13 @@ pub fn prepare_shapes_into(
             from = [center[0] - radius, center[1] - radius];
             to = [center[0] + radius, center[1] + radius];
         }
+        let mut tail = [
+            (segment.tail.x * width) as f32,
+            (segment.tail.y * height) as f32,
+        ];
         if scale != 1.0 {
             let center = [(from[0] + to[0]) * 0.5, (from[1] + to[1]) * 0.5];
-            for point in [&mut from, &mut to] {
+            for point in [&mut from, &mut to, &mut tail] {
                 point[0] = center[0] + (point[0] - center[0]) * scale;
                 point[1] = center[1] + (point[1] - center[1]) * scale;
             }
@@ -276,6 +294,16 @@ pub fn prepare_shapes_into(
             draw,
             unit: unit * scale,
             number: segment.number,
+            callout: (segment.kind == ShapeKind::Callout).then(|| PreparedCallout {
+                tail,
+                text: segment.text.clone(),
+                text_color: parse_shape_color(&segment.text_color).unwrap_or([1.0; 3]),
+                font_size: segment
+                    .font_size
+                    .clamp(SHAPE_MIN_FONT_SIZE, SHAPE_MAX_FONT_SIZE)
+                    * unit,
+                scale,
+            }),
         });
     }
 }
@@ -415,6 +443,28 @@ mod tests {
         );
         assert_eq!(parse_shape_color("#fff"), Some([1.0, 1.0, 1.0]));
         assert_eq!(parse_shape_color("#ééé"), None);
+    }
+
+    #[test]
+    fn a_growing_callout_carries_its_tail_but_not_its_font_size() {
+        let mut shape = segment(ShapeKind::Callout);
+        shape.tail = XY::new(0.5, 0.875);
+        shape.font_size = 50.0;
+        shape.animation_in = ShapeAnimation::Scale;
+        shape.animation_in_duration = 1.0;
+        let at = |time| prepare_shapes(HD, time, std::slice::from_ref(&shape)).remove(0);
+        let rest = at(3.0).callout.unwrap();
+        assert_eq!(rest.tail, [960.0, 945.0]);
+        assert_eq!((rest.font_size, rest.scale), (50.0, 1.0));
+        let growing = at(1.1).callout.unwrap();
+        assert!(growing.scale < 1.0);
+        assert!(growing.tail[1] < rest.tail[1]);
+        assert_eq!(growing.font_size, 50.0);
+        assert!(
+            prepare_shapes(HD, 2.0, &[segment(ShapeKind::Rectangle)])[0]
+                .callout
+                .is_none()
+        );
     }
 
     #[test]

@@ -2885,6 +2885,7 @@ pub enum FieldKey {
 
     /// The multi-line `<textarea>`s.
     TextContent(usize),
+    ShapeText(usize),
     CaptionText(usize),
     /// Single-line names and labels.
     AudioName(usize),
@@ -2926,7 +2927,7 @@ impl FieldKey {
     fn multi_line(self) -> bool {
         matches!(
             self,
-            Self::TextContent(_) | Self::CaptionText(_) | Self::KeyComposer
+            Self::TextContent(_) | Self::ShapeText(_) | Self::CaptionText(_) | Self::KeyComposer
         )
     }
 }
@@ -3079,6 +3080,7 @@ impl EditorWindow {
             FieldKey::TextContent(index) => {
                 out.push_str(&timeline.text_segments.get(index)?.content)
             }
+            FieldKey::ShapeText(index) => out.push_str(&timeline.shape_segments.get(index)?.text),
             FieldKey::CaptionText(index) => {
                 out.push_str(&timeline.caption_segments.get(index)?.text)
             }
@@ -3298,6 +3300,15 @@ impl EditorWindow {
                         return false;
                     }
                     segment.content = text;
+                    true
+                });
+            }
+            FieldKey::ShapeText(index) => {
+                self.edit_shape_segment("shape-text", index, window, cx, move |segment| {
+                    if segment.text == text {
+                        return false;
+                    }
+                    segment.text = text;
                     true
                 });
             }
@@ -5825,32 +5836,28 @@ impl EditorWindow {
 
     /// The Text section's textarea: `min-h-[72px] rounded-[9px] bg-ed-ctl`
     /// with an accent caret, which is not the shared field box's look.
-    fn render_text_content_input(&self, index: usize) -> AnyElement {
+    pub(crate) fn render_segment_text_input(&self, key: FieldKey, id: SharedString) -> AnyElement {
         let theme = self.theme;
-        let Some(input) = self.field(FieldKey::TextContent(index)) else {
+        let Some(input) = self.field(key) else {
             return div().into_any_element();
         };
         div()
             .flex()
             .w_full()
             .child(
-                ui::TextInput::plain(
-                    &theme,
-                    SharedString::from(format!("text-content-{index}")),
-                    input,
-                )
-                .flex(true)
-                .height(px(72.))
-                .padding_x(px(12.))
-                .padding_y(px(8.))
-                .radius(px(9.))
-                .text_size(px(13.))
-                .line_height(px(18.))
-                .bg(Hsla::from(theme.editor.ctl))
-                .border(gpui::transparent_black())
-                .text_color(Hsla::from(theme.editor.text_1))
-                .caret_color(Hsla::from(theme.editor.accent))
-                .placeholder_color(Hsla::from(theme.editor.text_3)),
+                ui::TextInput::plain(&theme, id, input)
+                    .flex(true)
+                    .height(px(72.))
+                    .padding_x(px(12.))
+                    .padding_y(px(8.))
+                    .radius(px(9.))
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .bg(Hsla::from(theme.editor.ctl))
+                    .border(gpui::transparent_black())
+                    .text_color(Hsla::from(theme.editor.text_1))
+                    .caret_color(Hsla::from(theme.editor.accent))
+                    .placeholder_color(Hsla::from(theme.editor.text_3)),
             )
             .into_any_element()
     }
@@ -6063,7 +6070,10 @@ impl EditorWindow {
                     }))
                     .into_any_element(),
                 )
-                .child(self.render_text_content_input(index))
+                .child(self.render_segment_text_input(
+                    FieldKey::TextContent(index),
+                    SharedString::from(format!("text-content-{index}")),
+                ))
                 .child(
                     div()
                         .flex()
@@ -8931,6 +8941,12 @@ impl EditorWindow {
                             colors.push(ColorTarget::ShapeStroke(index));
                             if timeline.shape_segments[index].fill {
                                 colors.push(ColorTarget::ShapeFill(index));
+                            }
+                            if timeline.shape_segments[index].kind
+                                == cap_project::ShapeKind::Callout
+                            {
+                                fields.push(FieldKey::ShapeText(index));
+                                colors.push(ColorTarget::ShapeText(index));
                             }
                         }
                     }

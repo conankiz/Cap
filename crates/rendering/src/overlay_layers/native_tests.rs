@@ -1397,6 +1397,81 @@ async fn shape_tracks_follow_the_saved_overlay_order() {
 }
 
 #[tokio::test]
+async fn callouts_draw_their_box_tail_and_centred_text() {
+    use cap_project::ShapeKind;
+    let directory = tempfile::tempdir().unwrap();
+    let constants = constants(directory.path()).await;
+    let mut layers = RendererLayers::new(&constants.device, &constants.queue);
+    let resolution = XY::new(640, 480);
+    let base = render_frame(&constants, &mut layers, &project(), resolution).await;
+    let blue = [0, 0, 255];
+
+    let mut callout = red_shape(ShapeKind::Callout, (0.2, 0.2), (0.8, 0.5));
+    callout.fill = true;
+    callout.stroke_width = 0.0;
+    callout.tail = XY::new(0.3, 0.8);
+    callout.text = "Click here to start".into();
+    callout.font_size = 60.0;
+    let short = render_frame(
+        &constants,
+        &mut layers,
+        &with_shapes(vec![callout.clone()]),
+        resolution,
+    )
+    .await;
+    assert!(close(short.at(0.23, 0.35), blue, 2));
+    assert!(close(short.at(0.3, 0.6), blue, 2), "the tail fills");
+    assert_eq!(short.at(0.6, 0.6), base.at(0.6, 0.6));
+    assert_eq!(short.at(0.3, 0.83), base.at(0.3, 0.83));
+
+    let ink = |frame: &Frame| {
+        let (mut top, mut bottom) = (frame.height, 0);
+        for y in 0..frame.height {
+            for x in 0..frame.width {
+                let index = (y * frame.width + x) * 4;
+                if frame.pixels[index..index + 3]
+                    .iter()
+                    .all(|channel| *channel > 200)
+                {
+                    top = top.min(y);
+                    bottom = bottom.max(y);
+                }
+            }
+        }
+        (
+            top as f64 / frame.height as f64,
+            bottom as f64 / frame.height as f64,
+        )
+    };
+    let (top, bottom) = ink(&short);
+    assert!(top < bottom);
+    assert!(((top + bottom) / 2.0 - 0.35).abs() < 0.03, "{top} {bottom}");
+
+    callout.text = "A much longer explanation that cannot fit at the size it was given ".repeat(4);
+    let long = render_frame(
+        &constants,
+        &mut layers,
+        &with_shapes(vec![callout.clone()]),
+        resolution,
+    )
+    .await;
+    let (top, bottom) = ink(&long);
+    assert!(top >= 0.2 && bottom <= 0.5, "{top} {bottom}");
+
+    callout.text = String::new();
+    callout.tail = XY::new(0.5, 0.35);
+    let folded = render_frame(
+        &constants,
+        &mut layers,
+        &with_shapes(vec![callout]),
+        resolution,
+    )
+    .await;
+    assert!(close(folded.at(0.5, 0.35), blue, 2));
+    assert_eq!(folded.at(0.3, 0.6), base.at(0.3, 0.6));
+}
+
+#[tokio::test]
 async fn the_instance_buffer_grows_once_for_a_hundred_shapes() {
     use cap_project::ShapeKind;
     let directory = tempfile::tempdir().unwrap();

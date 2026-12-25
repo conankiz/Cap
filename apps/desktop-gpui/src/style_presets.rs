@@ -670,7 +670,11 @@ impl ShapeStyle {
         let previous = Self::of(segment);
         segment.stroke_color = self.stroke_color.clone();
         segment.stroke_width = self.stroke_width;
-        segment.fill = self.fill || matches!(segment.kind, ShapeKind::Highlight | ShapeKind::Badge);
+        segment.fill = self.fill
+            || matches!(
+                segment.kind,
+                ShapeKind::Highlight | ShapeKind::Badge | ShapeKind::Callout
+            );
         segment.fill_color = self.fill_color.clone();
         segment.fill_opacity = self.fill_opacity;
         segment.corner_radius = self.corner_radius;

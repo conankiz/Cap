@@ -3359,6 +3359,8 @@ toolbar = "図形"
 draw_hint = "プレビュー上をドラッグして描きます。クリックすると配置します。"
 decrease = "減らす"
 increase = "増やす"
+text_label = "テキスト"
+callout_text = "ここに入力"
 
 [editor.shape.kinds]
 arrow = "矢印"
@@ -3367,6 +3369,7 @@ rectangle = "四角形"
 ellipse = "楕円"
 highlight = "ハイライト"
 badge = "ステップ"
+callout = "吹き出し"
 
 [editor.shape.heads]
 filled = "塗り"

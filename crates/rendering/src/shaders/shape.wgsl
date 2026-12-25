@@ -246,6 +246,11 @@ fn shape_distance(p: vec2<f32>, in: VertexOutput) -> vec2<f32> {
             let perimeter = 4.0 * (inner.x + inner.y) + 2.0 * PI * radius;
             trim = round_rect_param(local, half_size, radius) - draw * perimeter;
         }
+    } else if (kind > 2.5) {
+        d = sd_round_rect(local, half_size, in.params.z);
+        if (in.tail.z > 0.5) {
+            d = min(d, sd_triangle(p, in.head.xy, in.head.zw, in.tail.xy));
+        }
     } else {
         d = sd_ellipse(local, half_size);
         if (draw < 1.0) {

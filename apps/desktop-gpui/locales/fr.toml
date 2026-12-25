@@ -3359,6 +3359,8 @@ toolbar = "Formes"
 draw_hint = "Faites glisser sur l’aperçu pour dessiner. Cliquez pour en placer une."
 decrease = "Diminuer"
 increase = "Augmenter"
+text_label = "Texte"
+callout_text = "Saisissez ici"
 
 [editor.shape.kinds]
 arrow = "Flèche"
@@ -3367,6 +3369,7 @@ rectangle = "Rectangle"
 ellipse = "Ellipse"
 highlight = "Surlignage"
 badge = "Étape"
+callout = "Bulle"
 
 [editor.shape.heads]
 filled = "Pleine"

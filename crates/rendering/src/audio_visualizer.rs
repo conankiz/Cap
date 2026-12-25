@@ -112,6 +112,7 @@ pub fn visualizer_shapes(
         draw: 1.0,
         unit,
         number: 0,
+        callout: None,
     };
 
     match config.style {

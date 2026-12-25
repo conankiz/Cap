@@ -11,10 +11,19 @@ pub(super) enum Tool {
     Highlight,
     Text,
     Arrow,
+    Callout,
     Voiceover,
 }
 
 impl Tool {
+    fn shape(self) -> Option<ShapeKind> {
+        match self {
+            Self::Arrow => Some(ShapeKind::Arrow),
+            Self::Callout => Some(ShapeKind::Callout),
+            _ => None,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Zoom => tr::editor::quick_tools::zoom(),
@@ -22,6 +31,7 @@ impl Tool {
             Self::Highlight => tr::editor::quick_tools::highlight(),
             Self::Text => tr::editor::quick_tools::add_text(),
             Self::Arrow => tr::editor::shape::kinds::arrow(),
+            Self::Callout => tr::editor::shape::kinds::callout(),
             Self::Voiceover => tr::editor::voiceover::title(),
         }
     }
@@ -33,6 +43,7 @@ impl Tool {
             Self::Highlight => "icons/focus.svg",
             Self::Text => "icons/type.svg",
             Self::Arrow => "icons/arrow-up-right.svg",
+            Self::Callout => "icons/message-bubble.svg",
             Self::Voiceover => "icons/microphone.svg",
         }
     }
@@ -113,7 +124,7 @@ impl EditorWindow {
 
     fn tool_active(&self, tool: Tool) -> bool {
         match tool {
-            Tool::Arrow => self.shape_tool == Some(ShapeKind::Arrow),
+            Tool::Arrow | Tool::Callout => self.shape_tool == tool.shape(),
             Tool::Voiceover => self.voiceover_open(),
             _ => self.quick_tool == Some(tool),
         }
@@ -139,8 +150,8 @@ impl EditorWindow {
         }
         self.set_selection(None, cx);
         self.canvas_selection = None;
-        if tool == Tool::Arrow {
-            self.arm_shape_tool(Some(ShapeKind::Arrow), cx);
+        if let Some(kind) = tool.shape() {
+            self.arm_shape_tool(Some(kind), cx);
         } else {
             self.quick_tool = Some(tool);
         }
@@ -316,6 +327,33 @@ impl EditorWindow {
         }
     }
 
+    pub(super) fn render_text_tool_buttons(
+        &self,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        let ready = self.project_ready() && self.visual_ready();
+        div().flex().flex_none().gap(px(2.)).children(
+            [
+                (Tool::Text, "text-tool", tr::editor::shape::text_label()),
+                (Tool::Callout, "callout-tool", Tool::Callout.label()),
+            ]
+            .map(|(tool, id, label)| {
+                ui::EditorButton::plain(&theme, id)
+                    .text(&theme)
+                    .left_icon(tool.icon())
+                    .when(!narrow, |button| button.label(label))
+                    .tooltip(&theme, tool.label())
+                    .disabled(!ready)
+                    .pressed(self.tool_active(tool))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.choose_tool(tool, window, cx)),
+                    )
+            }),
+        )
+    }
+
     pub(super) fn render_quick_tools(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.visual_ready() || self.crop.is_some() {
             return None;
@@ -327,6 +365,7 @@ impl EditorWindow {
             Tool::Highlight,
             Tool::Text,
             Tool::Arrow,
+            Tool::Callout,
             Tool::Voiceover,
         ];
         let audio = self.is_audio_only() && !self.audio_visuals_enabled();
@@ -418,7 +457,7 @@ impl EditorWindow {
             Tool::Sensitive => tr::editor::quick_tools::draw_mask(),
             Tool::Highlight => tr::editor::quick_tools::draw_highlight(),
             Tool::Text => tr::editor::quick_tools::place_text(),
-            Tool::Arrow | Tool::Voiceover => tool.label(),
+            Tool::Arrow | Tool::Callout | Tool::Voiceover => tool.label(),
         };
         div()
             .h(px(PLAYER_TOOLBAR_HEIGHT))

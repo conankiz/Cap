@@ -7906,7 +7906,7 @@ impl EditorWindow {
         true
     }
 
-    fn reveal_style_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reveal_style_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if overlay_side_panel(window.viewport_size().width.into()) {
             self.panel_overlay_open = true;
             cx.notify();
@@ -13789,7 +13789,9 @@ impl EditorWindow {
     /// preview-resolution control on the right.
     fn render_player_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let narrow = self.player_width(f32::from(window.viewport_size().width)) < 820.;
+        let player_width = self.player_width(f32::from(window.viewport_size().width));
+        let narrow = player_width < 820.;
+        let labelled_preview = player_width >= 1000.;
         div()
             .id("editor-preview-toolbar")
             .w_full()
@@ -13810,7 +13812,7 @@ impl EditorWindow {
                     .items_center()
                     .flex_none()
                     .gap(px(8.))
-                    .child(self.render_preview_enhance(!narrow, cx))
+                    .child(self.render_preview_enhance(labelled_preview, cx))
                     .child(self.header_divider())
                     // The quality picker and its name, one group with one
                     // tooltip, so the name reads as the picker's and not as
@@ -13828,7 +13830,7 @@ impl EditorWindow {
                                 ui::Tooltip::new(&theme, tr::editor::window::preview::tooltip())
                                     .view(cx)
                             })
-                            .when(!narrow, |group| {
+                            .when(labelled_preview, |group| {
                                 group.child(
                                     div()
                                         .text_size(px(12.))
@@ -13890,6 +13892,7 @@ impl EditorWindow {
                     })),
             )
             .child(self.render_frame_button(narrow, cx))
+            .child(self.render_text_tool_buttons(narrow, cx))
             .child(self.render_shape_tool_button(narrow, cx))
             .child(self.render_frame_image_button(narrow, cx))
     }

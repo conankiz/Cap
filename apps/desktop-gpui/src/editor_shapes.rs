@@ -1,5 +1,6 @@
 use cap_project::{
-    SHAPE_REFERENCE_HEIGHT, ShapeArrowHead, ShapeKind, ShapeRect, ShapeSegment, XY, arrow_head_size,
+    SHAPE_REFERENCE_HEIGHT, ShapeArrowHead, ShapeKind, ShapeRect, ShapeSegment, XY,
+    arrow_head_size, callout_tail_base,
 };
 use gpui::CursorStyle;
 
@@ -20,6 +21,7 @@ pub enum ShapeHandle {
     Box { x: i8, y: i8 },
     From,
     To,
+    Tail,
 }
 
 impl ShapeHandle {
@@ -29,7 +31,7 @@ impl ShapeHandle {
             Self::Box { y: 0, .. } => CursorStyle::ResizeLeftRight,
             Self::Box { x, y } if x == y => CursorStyle::ResizeUpLeftDownRight,
             Self::Box { .. } => CursorStyle::ResizeUpRightDownLeft,
-            Self::From | Self::To => CursorStyle::Crosshair,
+            Self::From | Self::To | Self::Tail => CursorStyle::Crosshair,
         }
     }
 
@@ -45,6 +47,7 @@ impl ShapeHandle {
             Self::Box { .. } => "se",
             Self::From => "from",
             Self::To => "to",
+            Self::Tail => "tail",
         }
     }
 }
@@ -99,7 +102,36 @@ pub fn handles(segment: &ShapeSegment, canvas: Px) -> Vec<(ShapeHandle, Px)> {
             }
         }
     }
+    if segment.kind == ShapeKind::Callout {
+        out.push((ShapeHandle::Tail, to_px(segment.tail, canvas)));
+    }
     out
+}
+
+fn callout_tail(segment: &ShapeSegment, canvas: Px) -> Option<[Px; 3]> {
+    let rect = segment.rect();
+    let tip = to_px(segment.tail, canvas);
+    let [a, b] = callout_tail_base(
+        to_px(rect.center(), canvas),
+        (rect.w * canvas.0 / 2., rect.h * canvas.1 / 2.),
+        tip,
+        f64::from(segment.corner_radius.max(0.)) * canvas.1 / SHAPE_REFERENCE_HEIGHT,
+    )?;
+    Some([a, tip, b])
+}
+
+fn near_triangle(point: Px, corners: [Px; 3], slop: f64) -> bool {
+    let sides = [
+        (corners[0], corners[1]),
+        (corners[1], corners[2]),
+        (corners[2], corners[0]),
+    ];
+    let turns = sides.map(|(a, b)| (b.0 - a.0) * (point.1 - a.1) - (b.1 - a.1) * (point.0 - a.0));
+    turns.iter().all(|turn| *turn >= 0.)
+        || turns.iter().all(|turn| *turn <= 0.)
+        || sides
+            .iter()
+            .any(|(a, b)| distance_to_segment(point, *a, *b) <= slop)
 }
 
 pub fn hit_handle(segment: &ShapeSegment, canvas: Px, point: Px) -> Option<ShapeHandle> {
@@ -182,7 +214,13 @@ pub fn hit_shape(segment: &ShapeSegment, canvas: Px, point: Px, selected: bool) 
                 distance.abs() <= slop
             }
         }
-        ShapeKind::Rectangle | ShapeKind::Highlight => {
+        ShapeKind::Rectangle | ShapeKind::Highlight | ShapeKind::Callout => {
+            if segment.kind == ShapeKind::Callout
+                && callout_tail(segment, canvas)
+                    .is_some_and(|corners| near_triangle(point, corners, slop))
+            {
+                return true;
+            }
             let rect = segment.rect();
             let (left, top) = (rect.x * canvas.0, rect.y * canvas.1);
             let (right, bottom) = (left + rect.w * canvas.0, top + rect.h * canvas.1);
@@ -195,7 +233,10 @@ pub fn hit_shape(segment: &ShapeSegment, canvas: Px, point: Px, selected: bool) 
             if !inside(-slop) {
                 return false;
             }
-            segment.fill || selected || segment.kind == ShapeKind::Highlight || !inside(slop)
+            segment.fill
+                || selected
+                || matches!(segment.kind, ShapeKind::Highlight | ShapeKind::Callout)
+                || !inside(slop)
         }
     }
 }
@@ -469,6 +510,7 @@ pub fn endpoint_dragged(
 ) -> (XY<f64>, Vec<SnapGuide>) {
     let (moving, pivot) = match handle {
         ShapeHandle::From => (start.from, start.to),
+        ShapeHandle::Tail => (start.tail, start.rect().center()),
         _ => (start.to, start.from),
     };
     let moving = to_px(moving, canvas);
@@ -583,7 +625,13 @@ pub fn convert_kind(segment: &mut ShapeSegment, kind: ShapeKind, aspect: f64, ba
     }
     let keep = (segment.stroke_color.clone(), segment.start, segment.end);
     segment.apply_kind_defaults();
-    if kind != ShapeKind::Badge && kind != ShapeKind::Highlight {
+    if kind == ShapeKind::Callout {
+        segment.reset_tail();
+    }
+    if !matches!(
+        kind,
+        ShapeKind::Badge | ShapeKind::Highlight | ShapeKind::Callout
+    ) {
         segment.stroke_color = keep.0;
     }
     segment.start = keep.1;
@@ -714,6 +762,15 @@ fn outline_path(
         ShapeKind::Rectangle | ShapeKind::Highlight => {
             let radius = f64::from(segment.corner_radius.max(0.)) * scale;
             push_rounded_rect(&mut builder, origin, (left, top, w, h), radius);
+        }
+        ShapeKind::Callout => {
+            let radius = f64::from(segment.corner_radius.max(0.)) * scale;
+            push_rounded_rect(&mut builder, origin, (left, top, w, h), radius);
+            if let Some([a, tip, b]) = callout_tail(segment, canvas) {
+                builder.move_to(point_at(origin, a));
+                builder.line_to(point_at(origin, tip));
+                builder.line_to(point_at(origin, b));
+            }
         }
         ShapeKind::Ellipse => {
             push_ellipse(
@@ -968,6 +1025,9 @@ impl EditorWindow {
         if kind == ShapeKind::Badge {
             segment.number = cap_project::next_badge_number(self.shape_segments());
         }
+        if kind == ShapeKind::Callout {
+            segment.text = tr::editor::shape::callout_text().to_string();
+        }
         segment
     }
 
@@ -1216,6 +1276,17 @@ impl EditorWindow {
             cx.notify();
             return;
         }
+        if event.click_count == 2
+            && !toggle
+            && self
+                .shape_segments()
+                .get(index)
+                .is_some_and(|segment| segment.kind == ShapeKind::Callout)
+        {
+            self.edit_callout_text(index, window, cx);
+            cx.notify();
+            return;
+        }
         let starts: Vec<(usize, ShapeSegment)> = indices
             .iter()
             .filter_map(|item| {
@@ -1314,6 +1385,7 @@ impl EditorWindow {
                 Some(index) => self.write_shape(index, |segment| {
                     segment.from = from;
                     segment.to = to;
+                    segment.reset_tail();
                 }),
                 None => {
                     let center = ShapeRect::from_points(from, to).center();
@@ -1325,6 +1397,7 @@ impl EditorWindow {
                     let mut shape = self.shape_template(kind, center, start, end, lane);
                     shape.from = from;
                     shape.to = to;
+                    shape.reset_tail();
                     let (animation_in, animation_out) =
                         (shape.animation_in_duration, shape.animation_out_duration);
                     let index = self.insert_shapes(vec![shape], window, cx).first().copied();
@@ -1360,8 +1433,10 @@ impl EditorWindow {
                 self.snap_guides = guides;
                 for (index, start) in &starts {
                     self.write_shape(*index, |segment| {
-                        segment.from = XY::new(start.from.x + dx, start.from.y + dy);
-                        segment.to = XY::new(start.to.x + dx, start.to.y + dy);
+                        segment.from = start.from;
+                        segment.to = start.to;
+                        segment.tail = start.tail;
+                        segment.translate(dx, dy);
                     });
                 }
             }
@@ -1391,12 +1466,10 @@ impl EditorWindow {
                     endpoint_dragged(&primary_start, handle, delta, canvas, &targets, shift, snap);
                 self.snap_guides = guides;
                 if let Some(index) = primary {
-                    self.write_shape(index, |segment| {
-                        if handle == ShapeHandle::From {
-                            segment.from = point;
-                        } else {
-                            segment.to = point;
-                        }
+                    self.write_shape(index, |segment| match handle {
+                        ShapeHandle::From => segment.from = point,
+                        ShapeHandle::Tail => segment.tail = point,
+                        _ => segment.to = point,
                     });
                 }
             }
@@ -1420,10 +1493,11 @@ impl EditorWindow {
         let Some(drag) = self.shape_drag.take() else {
             return;
         };
+        let mut drawn_index = drag.primary;
         if let (ShapeDragMode::Draw { kind, anchor }, None) = (drag.mode, drag.primary)
             && let Some((_, canvas)) = self.shape_canvas()
         {
-            self.place_shape(kind, to_norm(anchor, canvas), window, cx);
+            drawn_index = self.place_shape(kind, to_norm(anchor, canvas), window, cx);
         }
         let config = self.project.clone();
         self.history.resume(&config);
@@ -1435,7 +1509,27 @@ impl EditorWindow {
             self.schedule_save(window, cx);
             self.note_edit("shape-drag", Some(TrackKind::Shape));
         }
+        if let (ShapeDragMode::Draw { .. }, Some(index)) = (drag.mode, drawn_index) {
+            self.edit_callout_text(index, window, cx);
+        }
         cx.notify();
+    }
+
+    fn edit_callout_text(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .shape_segments()
+            .get(index)
+            .is_none_or(|segment| segment.kind != ShapeKind::Callout)
+        {
+            return;
+        }
+        self.reveal_style_panel(window, cx);
+        let key = FieldKey::ShapeText(index);
+        self.ensure_field(key, window, cx);
+        self.sync_visible_fields(&[key], window, cx);
+        if let Some(input) = self.field(key) {
+            input.update(cx, |input, cx| input.focus_and_select_all(window, cx));
+        }
     }
 
     pub(crate) fn shape_nudge(
@@ -1463,10 +1557,9 @@ impl EditorWindow {
         }
         for index in indices {
             if let Some(segment) = self.shape_segments().get(index).cloned() {
-                let (from, to) = nudged(&segment, direction, shift, canvas);
+                let (from, _) = nudged(&segment, direction, shift, canvas);
                 self.write_shape(index, |segment| {
-                    segment.from = from;
-                    segment.to = to;
+                    segment.translate(from.x - segment.from.x, from.y - segment.from.y);
                 });
             }
         }
@@ -1674,7 +1767,10 @@ impl EditorWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.theme;
-        let round = matches!(handle, ShapeHandle::From | ShapeHandle::To);
+        let round = matches!(
+            handle,
+            ShapeHandle::From | ShapeHandle::To | ShapeHandle::Tail
+        );
         let visual = if round { HANDLE_SIZE + 2. } else { HANDLE_SIZE };
         div()
             .id(SharedString::from(format!(
@@ -1833,7 +1929,7 @@ impl EditorWindow {
                         .shadow(theme.editor.pop_shadow())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(div().flex().flex_col().gap(px(2.)).p(px(6.)).children(
-                            ShapeKind::ALL.chunks(3).map(|row| {
+                            ShapeKind::ALL.chunks(4).map(|row| {
                                 div()
                                     .flex()
                                     .flex_row()
@@ -1859,15 +1955,19 @@ impl EditorWindow {
     }
 }
 
-use crate::editor_panels::PanelSlider;
+use crate::editor_panels::{FieldKey, PanelSlider};
 use crate::editor_sidebar::{ColorTarget, SliderKey};
-use cap_project::{SHAPE_MAX_ANIMATION_DURATION, SHAPE_MAX_STROKE_WIDTH, ShapeAnimation};
+use cap_project::{
+    SHAPE_MAX_ANIMATION_DURATION, SHAPE_MAX_FONT_SIZE, SHAPE_MAX_STROKE_WIDTH, SHAPE_MIN_FONT_SIZE,
+    ShapeAnimation,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShapeProperty {
     StrokeWidth,
     FillOpacity,
     CornerRadius,
+    FontSize,
     Shadow,
     Opacity,
     AnimationIn,
@@ -1879,6 +1979,7 @@ impl ShapeProperty {
         match self {
             Self::StrokeWidth => (0., SHAPE_MAX_STROKE_WIDTH, 0.5),
             Self::CornerRadius => (0., 80., 1.),
+            Self::FontSize => (SHAPE_MIN_FONT_SIZE, SHAPE_MAX_FONT_SIZE, 1.),
             Self::FillOpacity | Self::Shadow | Self::Opacity => (0., 1., 0.01),
             Self::AnimationIn | Self::AnimationOut => {
                 (0., SHAPE_MAX_ANIMATION_DURATION as f32, 0.05)
@@ -1892,6 +1993,7 @@ impl ShapeProperty {
             Self::StrokeWidth => segment.stroke_width,
             Self::FillOpacity => segment.fill_opacity,
             Self::CornerRadius => segment.corner_radius,
+            Self::FontSize => segment.font_size,
             Self::Shadow => segment.shadow,
             Self::Opacity => segment.opacity,
             Self::AnimationIn => segment.animation_in_duration as f32,
@@ -1914,6 +2016,7 @@ impl ShapeProperty {
             Self::StrokeWidth => &mut segment.stroke_width,
             Self::FillOpacity => &mut segment.fill_opacity,
             Self::CornerRadius => &mut segment.corner_radius,
+            Self::FontSize => &mut segment.font_size,
             Self::Shadow => &mut segment.shadow,
             Self::Opacity => &mut segment.opacity,
             Self::AnimationIn | Self::AnimationOut => {
@@ -1996,6 +2099,7 @@ impl EditorWindow {
         let fill = segment.fill;
         let stroke_color = segment.stroke_color.clone();
         let fill_color = segment.fill_color.clone();
+        let text_color = segment.text_color.clone();
         let arrow_head = segment.arrow_head;
         let number = segment.number;
         let is_out = self.sidebar.text_anim_edge;
@@ -2031,6 +2135,9 @@ impl EditorWindow {
                     return false;
                 }
                 convert_kind(segment, next, aspect, badge_number);
+                if next == ShapeKind::Callout && segment.text.is_empty() {
+                    segment.text = tr::editor::shape::callout_text().to_string();
+                }
                 true
             });
         }));
@@ -2063,6 +2170,33 @@ impl EditorWindow {
                 ),
             ),
         );
+
+        if kind == ShapeKind::Callout {
+            panel = panel.child(
+                crate::ui::Field::section(&theme, tr::editor::shape::text_label()).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(self.render_segment_text_input(
+                            FieldKey::ShapeText(index),
+                            SharedString::from(format!("shape-text-{index}")),
+                        ))
+                        .child(self.render_color_input(
+                            ColorTarget::ShapeText(index),
+                            &text_color,
+                            cx,
+                        ))
+                        .child(self.shape_slider(
+                            tr::editor::panel::text_segment::font_size(),
+                            ShapeProperty::FontSize,
+                            "int",
+                            index,
+                            cx,
+                        )),
+                ),
+            );
+        }
 
         panel = panel.child(
             crate::ui::Field::section(&theme, tr::editor::shape::stroke()).child(
@@ -2423,6 +2557,38 @@ mod tests {
         assert!(!hit_shape(&ellipse, CANVAS, (800., 450.), false));
         assert!(hit_shape(&ellipse, CANVAS, (800., 450.), true));
         assert!(!hit_shape(&ellipse, CANVAS, (420., 250.), true));
+    }
+
+    #[test]
+    fn callouts_hit_on_their_box_and_tail_and_offer_a_tail_handle() {
+        let mut callout = shape(ShapeKind::Callout, (0.25, 0.2), (0.75, 0.4));
+        callout.tail = XY::new(0.5, 0.8);
+        assert!(hit_shape(&callout, CANVAS, (800., 270.), false));
+        assert!(hit_shape(&callout, CANVAS, (800., 600.), false));
+        assert!(!hit_shape(&callout, CANVAS, (600., 600.), false));
+        assert_eq!(
+            hit_handle(&callout, CANVAS, (802., 718.)),
+            Some(ShapeHandle::Tail)
+        );
+        let (tail, _) = endpoint_dragged(
+            &callout,
+            ShapeHandle::Tail,
+            (160., -90.),
+            CANVAS,
+            &no_targets(),
+            false,
+            true,
+        );
+        assert!(close(tail.x, 0.6) && close(tail.y, 0.7));
+    }
+
+    #[test]
+    fn a_shape_turned_into_a_callout_points_from_its_own_box() {
+        let mut segment = shape(ShapeKind::Rectangle, (0.1, 0.1), (0.4, 0.2));
+        convert_kind(&mut segment, ShapeKind::Callout, 16. / 9., 1);
+        assert!(segment.fill);
+        assert!(segment.tail.x > 0.1 && segment.tail.x < 0.4);
+        assert!(segment.tail.y > 0.2);
     }
 
     #[test]

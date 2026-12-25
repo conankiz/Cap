@@ -243,6 +243,8 @@ fn stroke_offsets(radius: f32) -> Vec<[f32; 2]> {
 }
 
 /// Radius (em) and alpha of each halo ring, outermost faintest.
+const FIT_STEP: f32 = 0.9;
+const FIT_STEPS: usize = 20;
 const GLOW_RINGS: [(f32, f32); 3] = [(0.04, 0.16), (0.09, 0.10), (0.16, 0.06)];
 
 /// Which reveal unit each byte of `content` belongs to, and how many units
@@ -518,7 +520,7 @@ impl TextLayer {
                 TextAlign::Right => wrap_width - width,
             };
 
-            let metrics = Metrics::new(text.font_size, text.font_size * text.line_height);
+            let mut metrics = Metrics::new(text.font_size, text.font_size * text.line_height);
             let family = match text.font_family.trim() {
                 "" => Family::SansSerif,
                 name => match name.to_ascii_lowercase().as_str() {
@@ -555,7 +557,21 @@ impl TextLayer {
             };
 
             let content = text.content.as_str();
-            let plain = self.shape(content, &attrs, align, metrics, wrap_width, None);
+            let mut plain = self.shape(content, &attrs, align, metrics, wrap_width, None);
+            if text.fit_box {
+                for _ in 0..FIT_STEPS {
+                    let lines = self.buffers[plain].layout_runs();
+                    let (count, widest) = lines.fold((0, 0.0f32), |(count, widest), run| {
+                        (count + 1, widest.max(run.line_w))
+                    });
+                    if count as f32 * metrics.line_height <= height && widest <= wrap_width {
+                        break;
+                    }
+                    metrics =
+                        Metrics::new(metrics.font_size * FIT_STEP, metrics.line_height * FIT_STEP);
+                    plain = self.shape(content, &attrs, align, metrics, wrap_width, None);
+                }
+            }
             let laid_out_height =
                 self.buffers[plain].layout_runs().count() as f32 * metrics.line_height;
             // The glyphs' own horizontal extent across every line, so a
@@ -620,7 +636,12 @@ impl TextLayer {
 
             let block_left = text.bounds[0] - origin_dx;
             let origin_left = tx(block_left);
-            let origin_top = ty(text.bounds[1]);
+            let block_top = if text.fit_box {
+                text.bounds[1] + (height - laid_out_height) / 2.0
+            } else {
+                text.bounds[1]
+            };
+            let origin_top = ty(block_top);
             let wipe = text.wipe.clamp(0.0, 1.0);
             let clip_right = match ink {
                 Some((ink_left, ink_right)) if wipe < 1.0 => {
@@ -637,7 +658,7 @@ impl TextLayer {
                 left: origin_left.floor() as i32,
                 top: origin_top.floor() as i32,
                 right: tx(clip_right).ceil() as i32,
-                bottom: ty(text.bounds[1] + height.max(laid_out_height)).ceil() as i32,
+                bottom: ty(block_top + height.max(laid_out_height)).ceil() as i32,
             };
 
             let mut passes = Vec::new();
@@ -939,6 +960,7 @@ mod gpu_tests {
             wipe: 1.0,
             stagger_in: None,
             stagger_out: None,
+            fit_box: false,
         }
     }
 

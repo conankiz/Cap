@@ -3359,6 +3359,8 @@ toolbar = "शेप"
 draw_hint = "बनाने के लिए प्रीव्यू पर ड्रैग करें। रखने के लिए क्लिक करें।"
 decrease = "घटाएं"
 increase = "बढ़ाएं"
+text_label = "टेक्स्ट"
+callout_text = "यहाँ लिखें"
 
 [editor.shape.kinds]
 arrow = "तीर"
@@ -3367,6 +3369,7 @@ rectangle = "आयत"
 ellipse = "दीर्घवृत्त"
 highlight = "हाइलाइट"
 badge = "चरण"
+callout = "कॉलआउट"
 
 [editor.shape.heads]
 filled = "भरा हुआ"

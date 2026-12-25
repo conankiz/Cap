@@ -3359,6 +3359,8 @@ toolbar = "Formen"
 draw_hint = "Ziehen Sie in der Vorschau, um zu zeichnen. Klicken Sie, um eine Form zu platzieren."
 decrease = "Verringern"
 increase = "Erhöhen"
+text_label = "Text"
+callout_text = "Text eingeben"
 
 [editor.shape.kinds]
 arrow = "Pfeil"
@@ -3367,6 +3369,7 @@ rectangle = "Rechteck"
 ellipse = "Ellipse"
 highlight = "Markierung"
 badge = "Schritt"
+callout = "Sprechblase"
 
 [editor.shape.heads]
 filled = "Gefüllt"

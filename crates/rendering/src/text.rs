@@ -43,6 +43,8 @@ pub struct PreparedText {
     pub wipe: f32,
     pub stagger_in: Option<StaggerEdge>,
     pub stagger_out: Option<StaggerEdge>,
+    /// Centres the lines in `bounds` vertically and shrinks them until they fit.
+    pub fit_box: bool,
 }
 
 /// One edge of a per-word / per-letter reveal: `progress` runs 0 → 1 toward
@@ -440,6 +442,7 @@ pub fn prepare_texts(
             wipe,
             stagger_in: enter.stagger,
             stagger_out: exit.stagger,
+            fit_box: false,
         });
     }
 

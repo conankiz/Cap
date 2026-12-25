@@ -3359,6 +3359,8 @@ toolbar = "形状"
 draw_hint = "在预览上拖动以绘制，点击即可放置。"
 decrease = "减少"
 increase = "增加"
+text_label = "文字"
+callout_text = "在此输入"
 
 [editor.shape.kinds]
 arrow = "箭头"
@@ -3367,6 +3369,7 @@ rectangle = "矩形"
 ellipse = "椭圆"
 highlight = "高亮"
 badge = "步骤"
+callout = "标注"
 
 [editor.shape.heads]
 filled = "实心"

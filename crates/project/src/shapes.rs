@@ -12,6 +12,9 @@ pub const SHAPE_MAX_CORNER_RADIUS: f32 = 200.0;
 pub const SHAPE_MAX_ANIMATION_DURATION: f64 = 3.0;
 pub const SHAPE_DEFAULT_STROKE: &str = "#F05656";
 pub const SHAPE_HIGHLIGHT_FILL: &str = "#FFD60A";
+pub const SHAPE_MIN_FONT_SIZE: f32 = 12.0;
+pub const SHAPE_MAX_FONT_SIZE: f32 = 200.0;
+pub const SHAPE_DEFAULT_TEXT_COLOR: &str = "#FFFFFF";
 
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
@@ -23,16 +26,18 @@ pub enum ShapeKind {
     Ellipse,
     Highlight,
     Badge,
+    Callout,
 }
 
 impl ShapeKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Arrow,
         Self::Line,
         Self::Rectangle,
         Self::Ellipse,
         Self::Highlight,
         Self::Badge,
+        Self::Callout,
     ];
 
     pub fn is_line(self) -> bool {
@@ -46,12 +51,12 @@ impl ShapeKind {
     pub fn supports_fill(self) -> bool {
         matches!(
             self,
-            Self::Rectangle | Self::Ellipse | Self::Highlight | Self::Badge
+            Self::Rectangle | Self::Ellipse | Self::Highlight | Self::Badge | Self::Callout
         )
     }
 
     pub fn supports_corner_radius(self) -> bool {
-        matches!(self, Self::Rectangle | Self::Highlight)
+        matches!(self, Self::Rectangle | Self::Highlight | Self::Callout)
     }
 }
 
@@ -98,6 +103,10 @@ pub struct ShapeSegment {
     pub animation_in_duration: f64,
     pub animation_out_duration: f64,
     pub number: u32,
+    pub text: String,
+    pub text_color: String,
+    pub font_size: f32,
+    pub tail: XY<f64>,
 }
 
 impl Default for ShapeSegment {
@@ -124,6 +133,10 @@ impl Default for ShapeSegment {
             animation_in_duration: 0.25,
             animation_out_duration: 0.2,
             number: 1,
+            text: String::new(),
+            text_color: SHAPE_DEFAULT_TEXT_COLOR.to_string(),
+            font_size: 44.0,
+            tail: XY::new(0.46, 0.72),
         }
     }
 }
@@ -167,6 +180,7 @@ impl ShapeSegment {
             ShapeKind::Ellipse => (0.18, 0.18),
             ShapeKind::Highlight => (0.28, 0.06),
             ShapeKind::Badge => (0.045, 0.045),
+            ShapeKind::Callout => (0.26, 0.075),
         };
         let half_w = half_w / aspect;
         let from = XY::new(center.x - half_w, center.y - half_h);
@@ -180,6 +194,7 @@ impl ShapeSegment {
             ..Self::default()
         };
         segment.apply_kind_defaults();
+        segment.reset_tail();
         segment
     }
 
@@ -224,6 +239,16 @@ impl ShapeSegment {
                 self.animation_in = ShapeAnimation::Scale;
                 self.animation_in_duration = 0.3;
             }
+            ShapeKind::Callout => {
+                self.stroke_color = "#FFFFFF".to_string();
+                self.stroke_width = 4.0;
+                self.fill = true;
+                self.fill_opacity = 1.0;
+                self.corner_radius = 24.0;
+                self.shadow = 0.35;
+                self.animation_in = ShapeAnimation::Scale;
+                self.animation_in_duration = 0.3;
+            }
         }
         self.animation_out = ShapeAnimation::Fade;
         self.animation_out_duration = 0.2;
@@ -248,12 +273,37 @@ impl ShapeSegment {
         self.from.y += dy;
         self.to.x += dx;
         self.to.y += dy;
+        self.tail.x += dx;
+        self.tail.y += dy;
+    }
+
+    pub fn reset_tail(&mut self) {
+        let rect = self.rect();
+        let reach = (rect.h * 0.6).max(0.06);
+        let below = rect.y + rect.h + reach;
+        let above = rect.y - reach;
+        self.tail = XY::new(
+            rect.x + rect.w * 0.3,
+            if below > 1.0 && above >= 0.0 {
+                above
+            } else {
+                below
+            },
+        );
     }
 
     pub fn is_renderable(&self) -> bool {
-        [self.from.x, self.from.y, self.to.x, self.to.y]
-            .iter()
-            .all(|value| value.is_finite() && value.abs() < 1.0e4)
+        [
+            self.from.x,
+            self.from.y,
+            self.to.x,
+            self.to.y,
+            self.tail.x,
+            self.tail.y,
+        ]
+        .iter()
+        .all(|value| value.is_finite() && value.abs() < 1.0e4)
+            && self.font_size.is_finite()
             && self.stroke_width.is_finite()
             && self.corner_radius.is_finite()
             && self.fill_opacity.is_finite()
@@ -274,6 +324,39 @@ pub fn arrow_head_size(stroke_width: f64, arrow_length: f64) -> (f64, f64) {
         (arrow_length.max(0.0) * 0.45 / length).min(1.0)
     };
     (length * fit, head_width * fit)
+}
+
+/// The two points inside a callout's box, in pixels, that its tail widens to
+/// from `tip`. `None` while the tip sits inside the box.
+pub fn callout_tail_base(
+    center: (f64, f64),
+    half: (f64, f64),
+    tip: (f64, f64),
+    radius: f64,
+) -> Option<[(f64, f64); 2]> {
+    let short = half.0.min(half.1);
+    let offset = (tip.0 - center.0, tip.1 - center.1);
+    if short <= 0.0 || (offset.0.abs() <= half.0 && offset.1.abs() <= half.1) {
+        return None;
+    }
+    let width = short * 0.4;
+    let inset = radius.min(short).max(width);
+    let inner = ((half.0 - inset).max(0.0), (half.1 - inset).max(0.0));
+    let root = (
+        offset.0.clamp(-inner.0, inner.0),
+        offset.1.clamp(-inner.1, inner.1),
+    );
+    let (dx, dy) = (offset.0 - root.0, offset.1 - root.1);
+    let length = dx.hypot(dy);
+    if length.is_nan() || length <= f64::EPSILON {
+        return None;
+    }
+    let side = (-dy / length * width, dx / length * width);
+    let root = (center.0 + root.0, center.1 + root.1);
+    Some([
+        (root.0 + side.0, root.1 + side.1),
+        (root.0 - side.0, root.1 - side.1),
+    ])
 }
 
 pub fn next_badge_number(segments: &[ShapeSegment]) -> u32 {
@@ -321,6 +404,10 @@ mod tests {
             animation_in_duration: 0.9,
             animation_out_duration: 1.1,
             number: 7,
+            text: "Bấm vào đây".into(),
+            text_color: "#101010".into(),
+            font_size: 60.0,
+            tail: XY::new(0.5, 0.6),
         };
         let json = serde_json::to_value(&segment).unwrap();
         assert_eq!(json["kind"], "highlight");
@@ -451,6 +538,43 @@ mod tests {
         assert_eq!(arrow_head_size(6.0, f64::INFINITY), (30.0, 27.0));
         let (tiny, _) = arrow_head_size(6.0, 0.5);
         assert!(tiny > 0.0 && tiny < 1.0);
+    }
+
+    #[test]
+    fn callouts_point_below_until_the_frame_ends() {
+        let callout = ShapeSegment::new(ShapeKind::Callout, 0.0, 1.0, XY::new(0.5, 0.5), 1.0);
+        assert!(callout.fill);
+        assert!(callout.tail.y > callout.to.y);
+        let low = ShapeSegment::new(ShapeKind::Callout, 0.0, 1.0, XY::new(0.5, 0.9), 1.0);
+        assert!(low.tail.y < low.from.y);
+        let mut moved = callout.clone();
+        moved.translate(0.1, -0.2);
+        assert!((moved.tail.x - callout.tail.x - 0.1).abs() < 1e-9);
+        assert!((moved.tail.y - callout.tail.y + 0.2).abs() < 1e-9);
+        moved.tail.x = f64::NAN;
+        assert!(!moved.is_renderable());
+    }
+
+    #[test]
+    fn callout_tails_root_inside_the_box() {
+        let (center, half) = ((200.0, 100.0), (100.0, 40.0));
+        for tip in [
+            (200.0, 400.0),
+            (900.0, 100.0),
+            (0.0, 0.0),
+            (301.0, 141.0),
+            (150.0, -90.0),
+        ] {
+            for radius in [0.0, 12.0, 400.0] {
+                let base = callout_tail_base(center, half, tip, radius).unwrap();
+                for point in base {
+                    assert!((point.0 - center.0).abs() <= half.0 + 1e-9, "{tip:?}");
+                    assert!((point.1 - center.1).abs() <= half.1 + 1e-9, "{tip:?}");
+                }
+            }
+        }
+        assert!(callout_tail_base(center, half, (210.0, 110.0), 12.0).is_none());
+        assert!(callout_tail_base(center, (0.0, 0.0), (210.0, 110.0), 0.0).is_none());
     }
 
     #[test]

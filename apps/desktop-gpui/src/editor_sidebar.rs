@@ -780,6 +780,7 @@ pub enum ColorTarget {
     /// A shape's stroke and fill, per shape index.
     ShapeStroke(usize),
     ShapeFill(usize),
+    ShapeText(usize),
 }
 
 impl ColorTarget {
@@ -1923,6 +1924,12 @@ impl EditorWindow {
                 .as_ref()
                 .and_then(|timeline| timeline.shape_segments.get(index))
                 .map(|segment| segment.fill_color.clone()),
+            ColorTarget::ShapeText(index) => self
+                .project
+                .timeline
+                .as_ref()
+                .and_then(|timeline| timeline.shape_segments.get(index))
+                .map(|segment| segment.text_color.clone()),
             _ => None,
         }
     }
@@ -2085,6 +2092,15 @@ impl EditorWindow {
                         return false;
                     }
                     segment.fill_color = hex;
+                    true
+                })
+            }
+            ColorTarget::ShapeText(index) => {
+                self.edit_shape_segment("shape-text-color", index, window, cx, move |segment| {
+                    if segment.text_color == hex {
+                        return false;
+                    }
+                    segment.text_color = hex;
                     true
                 })
             }
