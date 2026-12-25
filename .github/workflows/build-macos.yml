@@ -2,6 +2,17 @@ name: Build macOS
 
 on:
   workflow_dispatch:
+    inputs:
+      targets:
+        description: Which Macs to build for
+        type: choice
+        options: [both, apple-silicon, intel]
+        default: both
+      apple_runner:
+        description: Runner for the Apple silicon build
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
 
 permissions:
   contents: read
@@ -14,15 +25,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Apple silicon
-            target: aarch64-apple-darwin
-            runner: macos-26
-            artifact: Cap-macOS-Apple-silicon
-          - name: Intel
-            target: x86_64-apple-darwin
-            runner: macos-15-intel
-            artifact: Cap-macOS-Intel
+        include: >-
+          ${{ fromJSON(format('[{0}{1}{2}]',
+            inputs.targets != 'intel' && format('{{"name":"Apple silicon","target":"aarch64-apple-darwin","runner":"{0}","artifact":"Cap-macOS-Apple-silicon"}}', inputs.apple_runner) || '',
+            inputs.targets == 'both' && ',' || '',
+            inputs.targets != 'apple-silicon' && '{"name":"Intel","target":"x86_64-apple-darwin","runner":"macos-15-intel","artifact":"Cap-macOS-Intel"}' || '')) }}
     env:
       RUST_TARGET_TRIPLE: ${{ matrix.target }}
       APPLE_SIGNING_IDENTITY: "-"
