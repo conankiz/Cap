@@ -1,0 +1,87 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [build-macos]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: macos-15
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Apple silicon
+            target: aarch64-apple-darwin
+            artifact: Cap-macOS-Apple-silicon
+          - name: Intel
+            target: x86_64-apple-darwin
+            artifact: Cap-macOS-Intel
+    env:
+      RUST_TARGET_TRIPLE: ${{ matrix.target }}
+      APPLE_SIGNING_IDENTITY: "-"
+      # The standard runner has 7 GB of memory, too little for the release
+      # profile's single codegen unit with thin LTO.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust setup
+        uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: ./.github/actions/setup-rust-cache
+        with:
+          target: ${{ matrix.target }}
+          prefix-key: v1-rust-macos-package
+          save-cache: true
+          cache-on-failure: true
+          workspaces: |
+            . -> target
+            apps/desktop-gpui -> target
+
+      - uses: ./.github/actions/setup-js
+
+      - name: Prepare native dependencies
+        run: |
+          echo "RUST_TARGET_TRIPLE=$RUST_TARGET_TRIPLE" > .env
+          bun run cap-setup
+
+      - name: Build helper binaries
+        run: ./scripts/build-desktop-binaries.sh "$RUST_TARGET_TRIPLE"
+
+      # Updater archives need Cap's private signing key, and an ad-hoc
+      # signature cannot use the hardened runtime across bundled libraries.
+      - name: Build Cap
+        env:
+          CI: false
+        run: >-
+          node scripts/bundle-gpui.mjs "$RUST_TARGET_TRIPLE"
+          --bundles app,dmg
+          --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"hardenedRuntime":false}}}'
+
+      - name: Check the app
+        run: |
+          app="apps/desktop-gpui/target/$RUST_TARGET_TRIPLE/release/bundle/macos/Cap.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          lipo -archs "$app/Contents/MacOS/Cap"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: apps/desktop-gpui/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 30
