@@ -49,7 +49,7 @@ jobs:
       - uses: ./.github/actions/setup-rust-cache
         with:
           target: ${{ matrix.target }}
-          prefix-key: v1-rust-macos-package
+          prefix-key: v1-rust-macos-package${{ matrix.runner == 'macos-15' && '-macos-15' || '' }}
           save-cache: true
           cache-on-failure: true
           workspaces: |
