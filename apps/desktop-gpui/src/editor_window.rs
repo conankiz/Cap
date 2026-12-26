@@ -9222,48 +9222,12 @@ impl EditorWindow {
         }
     }
 
+    /// `E`: cuts what is selected, and the clip only when nothing on another
+    /// track is.
     fn split_at_playhead(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let time = self.split_time();
-        if let Some(selection) = self.selection.clone()
-            && matches!(selection.track, TrackKind::Style | TrackKind::Image)
-            && selection.indices.len() == 1
-        {
-            let index = selection.indices[0];
-            let Some(segment) = self.timeline.segments(selection.track).get(index) else {
-                return;
-            };
-            let local = time - segment.start;
-            if self.edit(
-                |timeline| edits::split_segment(timeline, selection.track, index, local),
-                window,
-                cx,
-            ) {
-                self.note_edit("split", Some(selection.track));
-            }
-            return;
-        }
-        // A selected 3D shot under the playhead cuts itself rather than the
-        // footage: the shot is what the user is holding.
-        if let Some(selection) = self.selection.clone()
-            && selection.track == TrackKind::ThreeD
-            && selection.indices.len() == 1
-            && let Some(segment) = self
-                .timeline
-                .segments(TrackKind::ThreeD)
-                .get(selection.indices[0])
-            && time > segment.start
-            && time < segment.end
-        {
-            let index = selection.indices[0];
-            let local = time - segment.start;
-            if self.edit(
-                |timeline| split_camera3d_segment(timeline, index, local),
-                window,
-                cx,
-            ) {
-                self.set_selection(None, cx);
-                self.note_edit("split", Some(TrackKind::ThreeD));
-            }
+        if let Some(targets) = self.held_split_targets(time) {
+            self.split_held(targets, time, window, cx);
             return;
         }
         if self.edit(
@@ -20381,6 +20345,72 @@ mod tests {
                 assert!(editor.selection.is_none());
                 assert!(editor.range.group.is_empty());
                 assert_eq!(editor.timeline_range(), Some((1., 3.)));
+            });
+        }
+
+        #[gpui::test]
+        fn splitting_stays_on_the_track_of_the_selection(cx: &mut gpui::TestAppContext) {
+            let (editor, cx) = split_clip(cx);
+            editor.update_in(cx, |editor, window, cx| {
+                let mut config = editor.project.clone();
+                let timeline = config.timeline.as_mut().unwrap();
+                timeline.zoom_segments = serde_json::from_value(serde_json::json!([
+                    { "start": 1.0, "end": 9.0, "amount": 2.0, "mode": "auto" }
+                ]))
+                .unwrap();
+                timeline.text_segments = serde_json::from_value(serde_json::json!([
+                    { "start": 1.0, "end": 4.0 },
+                    { "start": 5.0, "end": 9.0 }
+                ]))
+                .unwrap();
+                editor.set_project(config, window, cx);
+                let counts = |editor: &EditorWindow| {
+                    let timeline = editor.project.timeline.as_ref().unwrap();
+                    (
+                        timeline.segments.len(),
+                        timeline.zoom_segments.len(),
+                        timeline.text_segments.len(),
+                    )
+                };
+
+                editor.set_selection(Some(Selection::single(TrackKind::Zoom, 0)), cx);
+                editor.playhead = 3.;
+                editor.split_at_playhead(window, cx);
+                assert_eq!(counts(editor), (2, 2, 2));
+                assert_eq!(
+                    editor.selection,
+                    Some(Selection::single(TrackKind::Zoom, 1)),
+                    "the rest of the item stays selected for the next cut"
+                );
+                editor.playhead = 6.;
+                editor.split_at_playhead(window, cx);
+                assert_eq!(counts(editor), (2, 3, 2));
+
+                editor.set_selection(Some(Selection::single(TrackKind::Text, 0)), cx);
+                editor.playhead = 7.;
+                editor.split_at_playhead(window, cx);
+                assert_eq!(
+                    counts(editor),
+                    (2, 3, 3),
+                    "the item under the playhead there"
+                );
+                assert_eq!(
+                    editor.selection,
+                    Some(Selection::single(TrackKind::Text, 2))
+                );
+
+                editor.playhead = 4.5;
+                editor.split_at_playhead(window, cx);
+                assert_eq!(counts(editor), (2, 3, 3), "a gap cuts nothing");
+                assert!(editor.notice.is_some());
+
+                editor.set_selection(None, cx);
+                editor.split_at_playhead(window, cx);
+                assert_eq!(counts(editor), (3, 3, 3));
+                editor.set_selection(Some(Selection::single(TrackKind::Clip, 0)), cx);
+                editor.playhead = 2.;
+                editor.split_at_playhead(window, cx);
+                assert_eq!(counts(editor), (4, 3, 3));
             });
         }
 

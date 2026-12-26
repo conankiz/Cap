@@ -40,6 +40,17 @@ impl EditorWindow {
             .unzip()
     }
 
+    /// The segments on a row that `time` is in, each with its own kind.
+    pub(super) fn row_segments_at(&self, row: TrackRow, time: f64) -> Vec<(TrackKind, usize)> {
+        let (segments, owners) = self.shared_row_segments(row);
+        segments
+            .iter()
+            .zip(owners)
+            .filter(|(segment, _)| segment.start < time && time < segment.end)
+            .map(|(_, (track, index))| (track.kind, index))
+            .collect()
+    }
+
     /// What the pointer is over on a row, and which of the row's tracks holds
     /// it.
     pub(super) fn row_hit(&self, row: TrackRow, x: f64, secs_per_pixel: f64) -> (TrackRow, Hit) {

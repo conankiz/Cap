@@ -1744,6 +1744,10 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         (tr::editor::window::timeline_menu::mark_in(), "Mark in"),
         (tr::editor::window::timeline_menu::mark_out(), "Mark out"),
         (
+            tr::editor::window::timeline_menu::refused_split(),
+            "To split the selected item, move the playhead inside it, away from its ends.",
+        ),
+        (
             tr::editor::window::timeline_menu::playhead_hint(),
             "Move the playhead into a clip",
         ),

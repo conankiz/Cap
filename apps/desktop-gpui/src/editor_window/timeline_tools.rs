@@ -423,6 +423,155 @@ impl EditorWindow {
         self.range_changed(window, cx);
     }
 
+    /// What a split at `time` cuts while something is selected outside the
+    /// clip track: the selected items `time` is in, or else what is there on
+    /// their rows. Empty when there is nothing, and `None` when the split is
+    /// the clip's.
+    pub(super) fn held_split_targets(&self, time: f64) -> Option<Vec<Selection>> {
+        let held = if self.range.group.is_empty() {
+            self.selection.as_slice()
+        } else {
+            &self.range.group
+        };
+        if held
+            .iter()
+            .all(|selection| selection.track == TrackKind::Clip)
+        {
+            return None;
+        }
+        let under = |track, index: usize| {
+            self.timeline
+                .segments(track)
+                .get(index)
+                .is_some_and(|segment| segment.start < time && time < segment.end)
+        };
+        let targets: Vec<Selection> = held
+            .iter()
+            .filter_map(|selection| {
+                let mut indices = selection.indices.clone();
+                indices.retain(|index| under(selection.track, *index));
+                indices.sort_unstable();
+                (!indices.is_empty()).then_some(Selection {
+                    track: selection.track,
+                    indices,
+                })
+            })
+            .collect();
+        if !targets.is_empty() {
+            return Some(targets);
+        }
+        let mut beside: Vec<Selection> = Vec::new();
+        for selection in held {
+            for index in &selection.indices {
+                let Some(row) = self
+                    .timeline
+                    .segments(selection.track)
+                    .get(*index)
+                    .and_then(|segment| {
+                        self.timeline.row_index(TrackRow {
+                            kind: selection.track,
+                            lane: segment.lane,
+                        })
+                    })
+                else {
+                    continue;
+                };
+                for (track, index) in self.row_segments_at(self.timeline.rows[row], time) {
+                    match beside.iter_mut().find(|found| found.track == track) {
+                        Some(found) if found.indices.contains(&index) => {}
+                        Some(found) => found.indices.push(index),
+                        None => beside.push(Selection::single(track, index)),
+                    }
+                }
+            }
+        }
+        for found in &mut beside {
+            found.indices.sort_unstable();
+        }
+        Some(beside)
+    }
+
+    /// Cuts `targets` at `time` in one step, and leaves the parts after the
+    /// cut selected so the next cut stays on the same track.
+    pub(super) fn split_held(
+        &mut self,
+        targets: Vec<Selection>,
+        time: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let starts: Vec<Vec<f64>> = targets
+            .iter()
+            .map(|target| {
+                let segments = self.timeline.segments(target.track);
+                target
+                    .indices
+                    .iter()
+                    .map(|index| segments[*index].start)
+                    .collect()
+            })
+            .collect();
+        let durations = self.clip_display_durations.clone();
+        let mut tails: Vec<Selection> = Vec::new();
+        self.edit_timeline_project(
+            |project| {
+                for (target, starts) in targets.iter().zip(&starts) {
+                    let mut cut: Vec<usize> = Vec::new();
+                    for (&index, start) in target.indices.iter().zip(starts).rev() {
+                        let local = time - start;
+                        let split = match (target.track, project.timeline.as_mut()) {
+                            (_, None) => false,
+                            (TrackKind::Caption, _) => {
+                                split_caption_segment(project, index, local, &durations)
+                            }
+                            (TrackKind::Clip, Some(timeline)) => {
+                                edits::split_clip_segment(timeline, time, Some(index))
+                            }
+                            (TrackKind::ThreeD, Some(timeline)) => {
+                                split_camera3d_segment(timeline, index, local)
+                            }
+                            (track, Some(timeline)) => {
+                                edits::split_segment(timeline, track, index, local)
+                            }
+                        };
+                        if split {
+                            for tail in &mut cut {
+                                *tail += 1;
+                            }
+                            cut.push(index + 1);
+                        }
+                    }
+                    if !cut.is_empty() {
+                        cut.reverse();
+                        tails.push(Selection {
+                            track: target.track,
+                            indices: cut,
+                        });
+                    }
+                }
+                !tails.is_empty()
+            },
+            window,
+            cx,
+        );
+        let Some(track) = tails.first().map(|tail| tail.track) else {
+            self.show_notice(
+                tr::editor::window::timeline_menu::refused_split(),
+                window,
+                cx,
+            );
+            cx.notify();
+            return;
+        };
+        if tails.len() == 1 {
+            self.set_selection(tails.pop(), cx);
+        } else {
+            self.range.group = tails;
+            self.timeline_view.update(cx, |_, cx| cx.notify());
+        }
+        self.note_edit("split", Some(track));
+    }
+
     pub(super) fn trim_target(&self, side: TrimSide) -> Option<TrackKind> {
         let time = self.playhead;
         // Q and W never fall back to the clip while overlay segments are
@@ -866,10 +1015,12 @@ impl EditorWindow {
         };
         let trim_start = can_trim(TrimSide::Start);
         let trim_end = can_trim(TrimSide::End);
-        let can_split =
-            self.project.timeline.as_ref().is_some_and(|timeline| {
+        let can_split = match self.held_split_targets(self.split_time()) {
+            Some(targets) => !targets.is_empty(),
+            None => self.project.timeline.as_ref().is_some_and(|timeline| {
                 edits::clip_at_output(timeline, self.split_time()).is_some()
-            });
+            }),
+        };
         let selected = !self.range.group.is_empty()
             || self
                 .selection
