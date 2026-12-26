@@ -1,0 +1,103 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 350
+    env:
+      RUST_TARGET_TRIPLE: x86_64-pc-windows-msvc
+      CAP_BUNDLE: apps/desktop-gpui/target/x86_64-pc-windows-msvc/release/bundle
+      # The standard runner has 16 GB of memory and four cores, too little for
+      # the release profile's single codegen unit with thin LTO.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust setup
+        uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          targets: ${{ env.RUST_TARGET_TRIPLE }}
+
+      - uses: ./.github/actions/setup-rust-cache
+        with:
+          target: ${{ env.RUST_TARGET_TRIPLE }}
+          prefix-key: v1-rust-windows-package
+          save-cache: true
+          cache-on-failure: true
+          workspaces: |
+            . -> target
+            apps/desktop-gpui -> target
+
+      - uses: ./.github/actions/setup-js
+
+      - name: Increase pagefile size
+        uses: al-cheb/configure-pagefile-action@a3b6ebd6b634da88790d9c58d4b37a7f4a7b8708 # v1.4
+        with:
+          minimum-size: 16GB
+          maximum-size: 24GB
+          disk-root: "D:"
+
+      - name: Prepare native dependencies
+        shell: bash
+        run: |
+          echo "RUST_TARGET_TRIPLE=$RUST_TARGET_TRIPLE" > .env
+          bun run cap-setup
+
+      - name: Build helper binaries
+        shell: bash
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: ./scripts/build-desktop-binaries.sh "$RUST_TARGET_TRIPLE"
+
+      # Updater archives need Cap's private signing key.
+      - name: Build Cap
+        shell: bash
+        env:
+          CI: false
+        run: >-
+          node scripts/bundle-gpui.mjs "$RUST_TARGET_TRIPLE"
+          --bundles nsis
+          --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cap-Windows-x64
+          path: ${{ env.CAP_BUNDLE }}/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Play and export two clips
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          ./scripts/windows-release-signing.ps1 -Operation Stage -Target $env:RUST_TARGET_TRIPLE -WorkspaceRoot $env:GITHUB_WORKSPACE
+          python -I -u scripts/verify/windows-desktop-export.py "target/$env:RUST_TARGET_TRIPLE/release/windows-signing"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install and open the app
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $installer = @(Get-ChildItem "$env:CAP_BUNDLE/nsis" -Filter *.exe)
+          if ($installer.Count -ne 1) { throw "Expected one installer, found $($installer.Count)." }
+          $setup = Start-Process $installer[0].FullName -ArgumentList "/S" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "The installer exited with $($setup.ExitCode)." }
+          $app = @("$env:LOCALAPPDATA\Cap\Cap.exe", "$env:ProgramFiles\Cap\Cap.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $app) { throw "Cap.exe was not installed." }
+          Get-ChildItem (Split-Path $app) | Format-Table Name, Length
+          & (Join-Path (Split-Path $app) "cap-cli.exe") --version
+          if ($LASTEXITCODE -ne 0) { throw "cap-cli.exe exited with $LASTEXITCODE." }
+          $process = Start-Process $app -PassThru
+          if ($process.WaitForExit(20000)) { throw "Cap closed by itself with $($process.ExitCode)." }
+          Write-Host "Cap is still running after 20 seconds."
+          Stop-Process -Id $process.Id
