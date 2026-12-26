@@ -64,6 +64,7 @@ zoom_to_fit = "Alles anzeigen"
 
 [menu.view]
 enter_full_screen = "Vollbildmodus aktivieren"
+exit_full_screen = "Vollbildmodus deaktivieren"
 title = "Darstellung"
 
 [menu.window]

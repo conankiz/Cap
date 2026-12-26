@@ -64,6 +64,7 @@ zoom_to_fit = "Tout afficher"
 
 [menu.view]
 enter_full_screen = "Passer en mode plein écran"
+exit_full_screen = "Quitter le mode plein écran"
 title = "Présentation"
 
 [menu.window]

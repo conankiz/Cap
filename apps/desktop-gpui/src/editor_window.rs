@@ -89,6 +89,7 @@ mod frame_image_menu;
 mod library_panel;
 mod loading;
 mod markers;
+mod menu_bar;
 mod quick_tools;
 mod scenes;
 mod shared_rows;
@@ -2391,6 +2392,7 @@ pub struct EditorWindow {
     enhance_card_task: Option<gpui::Task<()>>,
     pub(crate) tracks: TrackLanes,
     toolbar_menu: Option<OpenToolbarMenu>,
+    menu_bar: menu_bar::MenuBar,
     text_menu: Option<OpenTextMenu>,
     text_style_clipboard: Option<crate::editor_panels::TextStyle>,
     frame_controls: frame::FrameControls,
@@ -2824,6 +2826,7 @@ impl EditorWindow {
                 this.wake_blank_start(cx);
             } else {
                 this.blank_start_backgrounded();
+                this.close_menu_bar(cx);
                 if let Some(crop) = this.crop.as_mut()
                     && crop.keys.release()
                 {
@@ -3170,6 +3173,7 @@ impl EditorWindow {
             enhance_card_task: None,
             tracks: TrackLanes::from_project(&ProjectConfiguration::default(), false),
             toolbar_menu: None,
+            menu_bar: menu_bar::MenuBar::default(),
             text_menu: None,
             text_style_clipboard: None,
             frame_controls: frame::FrameControls::default(),
@@ -10166,6 +10170,7 @@ impl EditorWindow {
     fn has_open_menu(&self) -> bool {
         self.sidebar.menu.is_some()
             || self.toolbar_menu.is_some()
+            || self.menu_bar_open()
             || self.text_menu.is_some()
             || self.range.menu.is_some()
             || self.add_track.is_some()
@@ -13529,6 +13534,7 @@ impl EditorWindow {
             .when(cfg!(target_os = "macos"), |header| {
                 header.child(div().h_full().w(px(82.)).flex_none())
             })
+            .children(self.render_menu_bar(window, cx))
             // The name field plus its literal `.cap` suffix, editable. The
             // Solid version is an `<input>` overlaying a measuring `<span>`;
             // here the field paints its own text, so the span is not needed and
@@ -16335,6 +16341,7 @@ impl Render for EditorWindow {
             )
             .children(self.with_style_controls(|this| this.render_sidebar_menu(cx)))
             .children(menus.then(|| self.render_toolbar_menu(cx)).flatten())
+            .children(self.render_menu_bar_popover(window, cx))
             .children(menus.then(|| self.render_text_menu(cx)).flatten())
             .children(self.render_frame_controls(window, cx))
             .children(menus.then(|| self.render_add_track_popover(cx)).flatten())

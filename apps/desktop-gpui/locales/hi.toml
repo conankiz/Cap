@@ -64,6 +64,7 @@ zoom_to_fit = "पूरा दिखाएँ"
 
 [menu.view]
 enter_full_screen = "फ़ुल स्क्रीन में प्रवेश करें"
+exit_full_screen = "फ़ुल स्क्रीन से बाहर निकलें"
 title = "दृश्य"
 
 [menu.window]

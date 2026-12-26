@@ -64,6 +64,7 @@ zoom_to_fit = "全体を表示"
 
 [menu.view]
 enter_full_screen = "フルスクリーンにする"
+exit_full_screen = "フルスクリーンを解除"
 title = "表示"
 
 [menu.window]

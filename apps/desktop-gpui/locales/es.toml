@@ -64,6 +64,7 @@ zoom_to_fit = "Ver todo"
 
 [menu.view]
 enter_full_screen = "Usar pantalla completa"
+exit_full_screen = "Salir de pantalla completa"
 title = "Visualización"
 
 [menu.window]

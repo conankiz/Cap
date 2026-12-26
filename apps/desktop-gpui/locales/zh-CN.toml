@@ -64,6 +64,7 @@ zoom_to_fit = "缩放以适应"
 
 [menu.view]
 enter_full_screen = "进入全屏幕"
+exit_full_screen = "退出全屏幕"
 title = "显示"
 
 [menu.window]

@@ -59,6 +59,10 @@ fn english_matches_the_literals_it_replaced() {
             tr::menu::view::enter_full_screen(),
             "Enter Full Screen".into(),
         ),
+        (
+            tr::menu::view::exit_full_screen(),
+            "Exit Full Screen".into(),
+        ),
         (tr::menu::timeline::clear_range(), "Clear In and Out".into()),
         (tr::menu::timeline::delete_range(), "Delete Range".into()),
         (tr::menu::timeline::mark_in(), "Mark In".into()),
