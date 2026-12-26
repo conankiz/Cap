@@ -5671,6 +5671,12 @@ double = "Doppelt"
 fancy = "Spitz zulaufend"
 standard = "Standard"
 
+[screenshot_tools.callout]
+cloud = "Gedankenblase"
+ellipse = "Ellipse"
+rounded = "Abgerundet"
+square = "Eckig"
+
 [screenshot_tools.color]
 add_to_my_colors = "Farbe speichern"
 black = "Schwarz"
@@ -5692,14 +5698,18 @@ yellow = "Gelb"
 
 [screenshot_tools.control]
 arrow_style = "Pfeilstil"
+callout_style = "Sprechblasenstil"
 counter_style = "Zählerstil"
 dim = "Abdunkeln"
+filled = "Gefüllt"
 intensity = "Stärke"
 lock_canvas = "Leinwand sperren"
 more_colors = "Weitere Farben"
 none = "Wählen Sie ein Werkzeug oder eine Form, um ihr Aussehen zu ändern."
+outline = "Umriss"
 points = "{size} pt"
 redact_style = "Schwärzungsstil"
+shape_form = "Form"
 size_label = "Größe"
 spotlight_shape = "Spotlight-Form"
 text_style = "Textstil"
@@ -5711,6 +5721,7 @@ starting_number = "Beginnen bei"
 
 [screenshot_tools.keys]
 arrow = "Pfeil-Werkzeug"
+callout = "Sprechblasen-Werkzeug"
 counter = "Zähler-Werkzeug"
 decrease_size = "Werkzeuggröße verringern"
 description = "Tasten im Bildschirmfoto-Editor. Klicken Sie auf eine, um sie zu ändern."
@@ -5720,6 +5731,7 @@ filled_rectangle = "Gefülltes Rechteck-Werkzeug"
 highlighter = "Textmarker-Werkzeug"
 increase_size = "Werkzeuggröße erhöhen"
 line = "Linie-Werkzeug"
+more_shapes = "Werkzeug für weitere Formen"
 move_tool = "Bewegen-Werkzeug"
 rectangle = "Rechteck-Werkzeug"
 redact = "Schwärzen-Werkzeug"
@@ -5743,6 +5755,16 @@ show_color_names = "Farbnamen anzeigen"
 smooth_drawing = "Glattes Zeichnen"
 tools = "Werkzeuge"
 
+[screenshot_tools.shape]
+check = "Häkchen"
+cross = "Kreuz"
+diamond = "Raute"
+heart = "Herz"
+hexagon = "Sechseck"
+pentagon = "Fünfeck"
+star = "Stern"
+triangle = "Dreieck"
+
 [screenshot_tools.spotlight]
 ellipse = "Ellipse"
 rectangle = "Rechteck"
@@ -5760,19 +5782,20 @@ standard = "Standard"
 
 [screenshot_tools.tool]
 arrow = "Pfeil"
+callout = "Sprechblase"
 counter = "Zähler"
 draw = "Zeichnen"
 ellipse = "Ellipse"
 filled_rectangle = "Gefülltes Rechteck"
 highlighter = "Textmarker"
 line = "Linie"
+more_shapes = "Weitere Formen"
 move_tool = "Bewegen"
 rectangle = "Rechteck"
 redact = "Schwärzen"
 spotlight = "Spotlight"
 text_tool = "Text"
 with_key = "{action} ({key})"
-
 
 [screenshot_canvas.add]
 choose_file = "Aus einer Datei…"

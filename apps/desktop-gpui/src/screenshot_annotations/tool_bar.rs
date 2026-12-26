@@ -1,4 +1,6 @@
-use cap_project::{ArrowStyle, CounterStyle, RedactStyle, SpotlightShape, TextStyle};
+use cap_project::{
+    ArrowStyle, CalloutStyle, CounterStyle, RedactStyle, ShapeForm, SpotlightShape, TextStyle,
+};
 use gpui::{Render, SharedString};
 
 use super::*;
@@ -13,11 +15,15 @@ pub enum ToolPopover {
     RedactStyle,
     SpotlightShape,
     CounterStyle,
+    CalloutStyle,
+    ShapeForm,
 }
 
 impl ToolPopover {
     fn anchor(self) -> Control {
         match self {
+            Self::CalloutStyle => Control::CalloutStyle,
+            Self::ShapeForm => Control::ShapeForm,
             Self::Color => Control::Color,
             Self::Size => Control::Size,
             Self::ArrowStyle => Control::ArrowStyle,
@@ -77,7 +83,7 @@ impl ToolSlider {
     }
 }
 
-const ALL_CONTROLS: [Control; 12] = [
+const ALL_CONTROLS: [Control; 15] = [
     Control::Color,
     Control::Size,
     Control::ArrowStyle,
@@ -90,6 +96,9 @@ const ALL_CONTROLS: [Control; 12] = [
     Control::CounterStyle,
     Control::Opacity,
     Control::Lock,
+    Control::CalloutStyle,
+    Control::ShapeForm,
+    Control::Fill,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +118,8 @@ const LINE_SAMPLE_WEIGHTS: [f32; 6] = [1.5, 2., 3.5, 4.5, 5., 6.5];
 
 const TOOL_PITCH: f32 = 36.;
 const TOOL_HEIGHT: f32 = 24.;
+/// The window width from which the main tools show their names.
+const NAMED_TOOLS_WIDTH: f32 = 1100.;
 const GROUP_CHEVRON: f32 = 12.;
 const GROUP_ROW: f32 = 30.;
 const GROUP_MENU_WIDTH: f32 = 220.;
@@ -156,6 +167,48 @@ const COUNTER_STYLES: [CounterStyle; 4] = [
     CounterStyle::Roman,
     CounterStyle::LowerLetters,
 ];
+
+const CALLOUT_STYLES: [(CalloutStyle, &str); 4] = [
+    (CalloutStyle::Rounded, "icons/message-bubble.svg"),
+    (CalloutStyle::Square, "icons/callout-square.svg"),
+    (CalloutStyle::Ellipse, "icons/callout-ellipse.svg"),
+    (CalloutStyle::Cloud, "icons/callout-cloud.svg"),
+];
+
+const SHAPE_FORMS: [(ShapeForm, &str); 9] = [
+    (ShapeForm::RoundedRectangle, "icons/square-rounded.svg"),
+    (ShapeForm::Triangle, "icons/shape-triangle.svg"),
+    (ShapeForm::Diamond, "icons/shape-diamond.svg"),
+    (ShapeForm::Pentagon, "icons/shape-pentagon.svg"),
+    (ShapeForm::Hexagon, "icons/shape-hexagon.svg"),
+    (ShapeForm::Star, "icons/shape-star.svg"),
+    (ShapeForm::Heart, "icons/shape-heart.svg"),
+    (ShapeForm::Check, "icons/check.svg"),
+    (ShapeForm::Cross, "icons/x.svg"),
+];
+
+fn callout_style_label(style: CalloutStyle) -> &'static str {
+    match style {
+        CalloutStyle::Rounded => tr::screenshot_tools::callout::rounded(),
+        CalloutStyle::Square => tr::screenshot_tools::callout::square(),
+        CalloutStyle::Ellipse => tr::screenshot_tools::callout::ellipse(),
+        CalloutStyle::Cloud => tr::screenshot_tools::callout::cloud(),
+    }
+}
+
+fn shape_form_label(form: ShapeForm) -> &'static str {
+    match form {
+        ShapeForm::RoundedRectangle => tr::screenshot_tools::spotlight::rounded_rectangle(),
+        ShapeForm::Triangle => tr::screenshot_tools::shape::triangle(),
+        ShapeForm::Diamond => tr::screenshot_tools::shape::diamond(),
+        ShapeForm::Pentagon => tr::screenshot_tools::shape::pentagon(),
+        ShapeForm::Hexagon => tr::screenshot_tools::shape::hexagon(),
+        ShapeForm::Star => tr::screenshot_tools::shape::star(),
+        ShapeForm::Heart => tr::screenshot_tools::shape::heart(),
+        ShapeForm::Check => tr::screenshot_tools::shape::check(),
+        ShapeForm::Cross => tr::screenshot_tools::shape::cross(),
+    }
+}
 
 fn arrow_style_label(style: ArrowStyle) -> &'static str {
     match style {
@@ -208,7 +261,8 @@ fn icon_px(tool: Tool) -> f32 {
         Tool::Circle | Tool::Draw => 13.,
         Tool::Line => 18.,
         Tool::Arrow => 23.,
-        Tool::Mask => 17.,
+        Tool::Mask | Tool::Callout => 17.,
+        Tool::Shape => 16.,
         Tool::Spotlight => 20.,
         Tool::Counter => 14.,
         Tool::Highlighter => 17.,
@@ -369,7 +423,11 @@ impl ScreenshotEditorWindow {
         };
         self.annotation_state.tools.color = color.clone();
         self.save_tools();
-        self.edit_selected(move |annotation| tools::apply_color(annotation, &color), window, cx);
+        self.edit_selected(
+            move |annotation| tools::apply_color(annotation, &color),
+            window,
+            cx,
+        );
         cx.notify();
     }
 
@@ -378,9 +436,17 @@ impl ScreenshotEditorWindow {
         self.annotation_state.tools.set_size_for(tool, value);
         self.save_tools();
         if tool == Tool::Text {
-            self.edit_selected_text(move |annotation| tools::apply_size(annotation, value), window, cx);
+            self.edit_selected_text(
+                move |annotation| tools::apply_size(annotation, value),
+                window,
+                cx,
+            );
         } else if self.selected().is_some() {
-            self.edit_selected(move |annotation| tools::apply_size(annotation, value), window, cx);
+            self.edit_selected(
+                move |annotation| tools::apply_size(annotation, value),
+                window,
+                cx,
+            );
         }
         cx.notify();
     }
@@ -410,6 +476,134 @@ impl ScreenshotEditorWindow {
         cx.notify();
     }
 
+    fn set_callout_style(
+        &mut self,
+        style: CalloutStyle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.annotation_state.tools.callout_style = style;
+        self.save_tools();
+        if self.selection_is(Tool::Callout) {
+            self.edit_selected(
+                move |annotation| {
+                    let entry = annotation.style.get_or_insert_with(Default::default);
+                    if entry.callout_style == Some(style) {
+                        return false;
+                    }
+                    entry.callout_style = Some(style);
+                    tools::refit_callout(annotation);
+                    true
+                },
+                window,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    fn set_shape_form(&mut self, form: ShapeForm, window: &mut Window, cx: &mut Context<Self>) {
+        self.annotation_state.tools.shape_form = form;
+        self.save_tools();
+        if self.selection_is(Tool::Shape) {
+            self.edit_selected(
+                move |annotation| {
+                    let entry = annotation.style.get_or_insert_with(Default::default);
+                    let changed = entry.shape_form != Some(form);
+                    entry.shape_form = Some(form);
+                    changed
+                },
+                window,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    fn shown_form(&self) -> ShapeForm {
+        self.selected()
+            .filter(|annotation| tools::is_kind(annotation, AnnotationKind::Shape))
+            .map_or(self.annotation_state.tools.shape_form, tools::form_of)
+    }
+
+    fn fill_chosen(&self) -> bool {
+        let settings = &self.annotation_state.tools;
+        match self.selected() {
+            Some(annotation) => tools::is_filled(annotation),
+            None if self.tool == Tool::Callout => settings.callout_filled,
+            None => settings.shape_filled,
+        }
+    }
+
+    fn set_fill(&mut self, filled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.options_tool() == Tool::Callout {
+            self.annotation_state.tools.callout_filled = filled;
+        } else {
+            self.annotation_state.tools.shape_filled = filled;
+        }
+        self.save_tools();
+        self.edit_selected(
+            move |annotation| {
+                let changed = tools::is_filled(annotation) != filled;
+                annotation.style.get_or_insert_with(Default::default).filled = Some(filled);
+                changed
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn render_fill_choice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        let current = self.fill_chosen();
+        let mut choice = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(8.))
+            .bg(theme.gray_3);
+        for (id, filled, label) in [
+            (
+                "screenshot-tool-outline",
+                false,
+                tr::screenshot_tools::control::outline(),
+            ),
+            (
+                "screenshot-tool-filled",
+                true,
+                tr::screenshot_tools::control::filled(),
+            ),
+        ] {
+            let selected = filled == current;
+            choice = choice.child(
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .h(px(24.))
+                    .px(px(9.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_color(if selected {
+                        theme.gray_12
+                    } else {
+                        theme.gray_11
+                    })
+                    .when(selected, |this| this.bg(theme.gray_1).shadow_sm())
+                    .when(!selected, |this| this.hover(|style| style.bg(theme.gray_4)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.set_fill(filled, window, cx);
+                    })),
+            );
+        }
+        self.tool_anchor(Control::Fill, choice)
+    }
+
     fn set_text_style(&mut self, style: TextStyle, window: &mut Window, cx: &mut Context<Self>) {
         self.annotation_state.tools.text_style = style;
         self.save_tools();
@@ -430,7 +624,12 @@ impl ScreenshotEditorWindow {
         cx.notify();
     }
 
-    fn set_redact_style(&mut self, style: RedactStyle, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_redact_style(
+        &mut self,
+        style: RedactStyle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.annotation_state.tools.redact_style = style;
         self.save_tools();
         if tools::restyle_redactions(&mut self.project.annotations, style) {
@@ -510,8 +709,9 @@ impl ScreenshotEditorWindow {
                 as f32,
             ToolSlider::Opacity => selected
                 .filter(|annotation| tools::is_kind(annotation, AnnotationKind::Highlighter))
-                .map_or(settings.highlighter_opacity, |annotation| annotation.opacity)
-                as f32,
+                .map_or(settings.highlighter_opacity, |annotation| {
+                    annotation.opacity
+                }) as f32,
         }
     }
 
@@ -574,9 +774,11 @@ impl ScreenshotEditorWindow {
             self.edit_project(
                 move |project| {
                     let mut changed = false;
-                    for annotation in project.annotations.iter_mut().filter(|annotation| {
-                        tools::is_kind(annotation, AnnotationKind::Spotlight)
-                    }) {
+                    for annotation in project
+                        .annotations
+                        .iter_mut()
+                        .filter(|annotation| tools::is_kind(annotation, AnnotationKind::Spotlight))
+                    {
                         changed |= apply(annotation, value);
                     }
                     changed
@@ -649,7 +851,10 @@ impl ScreenshotEditorWindow {
             if let Some(index) = tools::size_index_for_key(key) {
                 let tool = self.options_tool();
                 if tools::controls(tool).iter().any(|control| {
-                    matches!(control, Control::Size | Control::TextSize | Control::Intensity)
+                    matches!(
+                        control,
+                        Control::Size | Control::TextSize | Control::Intensity
+                    )
                 }) {
                     let value = ToolSettings::key_sizes(tool)[index];
                     self.set_tool_size(value, window, cx);
@@ -788,13 +993,21 @@ impl ScreenshotEditorWindow {
         };
         let label = tool.label();
         let key = self.tool_key_label(tool);
+        let named = f32::from(window.viewport_size().width) >= NAMED_TOOLS_WIDTH
+            && (group == Some(tools::ToolGroup::Shapes)
+                || matches!(tool, Tool::Arrow | Tool::Text | Tool::Callout));
         let slot_id = group.map_or(tool.id(), |group| group.id());
         let button = div()
             .id(SharedString::from(format!("screenshot-tool-{slot_id}")))
             .flex()
             .items_center()
             .justify_center()
-            .w(px(TOOL_PITCH - 1.))
+            .when(!named, |this| this.w(px(TOOL_PITCH - 1.)))
+            .when(named, |this| {
+                this.gap(px(5.))
+                    .pl(px(9.))
+                    .pr(px(if group.is_some() { 3. } else { 9. }))
+            })
             .h(px(TOOL_HEIGHT))
             .rounded(px(TOOL_HEIGHT / 2.))
             .when(!active, |this| {
@@ -806,6 +1019,16 @@ impl ScreenshotEditorWindow {
                     .size(px(icon_px(tool)))
                     .text_color(foreground),
             )
+            .when(named, |this| {
+                this.child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(foreground)
+                        .whitespace_nowrap()
+                        .child(label),
+                )
+            })
             .when(!quiet, |this| {
                 this.tooltip_show_delay(tools::TOOL_TOOLTIP_DELAY)
                     .tooltip(move |_window, cx| {
@@ -853,7 +1076,9 @@ impl ScreenshotEditorWindow {
                 this.bg(selected_tool_fill(&theme))
                     .shadow(selected_tool_shadow(&theme))
             })
-            .when(!active && menu_open, |this| this.bg(Hsla::from(theme.editor.ctl_active)))
+            .when(!active && menu_open, |this| {
+                this.bg(Hsla::from(theme.editor.ctl_active))
+            })
             .when(!active && !menu_open && hover_level > 0., |this| {
                 this.bg(Hsla::from(theme.editor.ctl_hover).opacity(hover_level))
             })
@@ -1141,30 +1366,30 @@ impl ScreenshotEditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.annotation_state.tool_popover =
-            if self.annotation_state.tool_popover == Some(popover) {
-                None
-            } else {
-                self.dismiss_chrome_popups();
-                self.annotation_state.popover_fade = None;
-                self.annotation_state.own_button_close = false;
-                self.annotation_state.picker_hsv = None;
-                self.annotation_state.favorite_menu = None;
-                self.annotation_state.favorite_hover = None;
-                self.annotation_state.counter_size_open = false;
-                self.annotation_state.tools.refresh_settings();
-                self.sync_favorites();
-                if popover == ToolPopover::Color
-                    && let Some(input) = self.annotation_state.hex_input.clone()
-                {
-                    let color = self.current_color();
-                    input.update(cx, |input, cx| input.set_text(color, cx));
-                    self.annotation_state.hex_edited = false;
-                }
-                let focus = self.focus.clone();
-                window.focus(&focus, cx);
-                Some(popover)
-            };
+        self.annotation_state.tool_popover = if self.annotation_state.tool_popover == Some(popover)
+        {
+            None
+        } else {
+            self.dismiss_chrome_popups();
+            self.annotation_state.popover_fade = None;
+            self.annotation_state.own_button_close = false;
+            self.annotation_state.picker_hsv = None;
+            self.annotation_state.favorite_menu = None;
+            self.annotation_state.favorite_hover = None;
+            self.annotation_state.counter_size_open = false;
+            self.annotation_state.tools.refresh_settings();
+            self.sync_favorites();
+            if popover == ToolPopover::Color
+                && let Some(input) = self.annotation_state.hex_input.clone()
+            {
+                let color = self.current_color();
+                input.update(cx, |input, cx| input.set_text(color, cx));
+                self.annotation_state.hex_edited = false;
+            }
+            let focus = self.focus.clone();
+            window.focus(&focus, cx);
+            Some(popover)
+        };
         cx.notify();
     }
 
@@ -1201,8 +1426,8 @@ impl ScreenshotEditorWindow {
             Control::TextSize => {
                 let size = self
                     .selected()
-                    .filter(|annotation| annotation.annotation_type == AnnotationType::Text)
-                    .map_or(settings.text_size, |annotation| annotation.height);
+                    .and_then(tools::size_of)
+                    .unwrap_or_else(|| settings.size_for(self.tool));
                 self.control_button(
                     "screenshot-tool-text-size",
                     ToolPopover::Size,
@@ -1239,6 +1464,51 @@ impl ScreenshotEditorWindow {
                     cx,
                 )
             }
+            Control::CalloutStyle => {
+                let style = self
+                    .selected()
+                    .filter(|annotation| tools::is_kind(annotation, AnnotationKind::Callout))
+                    .map_or(settings.callout_style, tools::callout_style_of);
+                let icon = CALLOUT_STYLES
+                    .iter()
+                    .find(|(entry, _)| *entry == style)
+                    .map_or("icons/message-bubble.svg", |(_, icon)| icon);
+                self.control_button(
+                    "screenshot-tool-callout-style",
+                    ToolPopover::CalloutStyle,
+                    tr::screenshot_tools::control::callout_style(),
+                    svg()
+                        .path(icon)
+                        .size(px(16.))
+                        .text_color(theme.gray_12)
+                        .into_any_element(),
+                    cx,
+                )
+            }
+            Control::ShapeForm => {
+                let form = self.shown_form();
+                let icon = SHAPE_FORMS
+                    .iter()
+                    .find(|(entry, _)| *entry == form)
+                    .map_or("icons/square-rounded.svg", |(_, icon)| icon);
+                self.control_button(
+                    "screenshot-tool-shape-form",
+                    ToolPopover::ShapeForm,
+                    tr::screenshot_tools::control::shape_form(),
+                    svg()
+                        .path(icon)
+                        .size(px(16.))
+                        .text_color(theme.gray_12)
+                        .into_any_element(),
+                    cx,
+                )
+            }
+            Control::Fill
+                if self.options_tool() == Tool::Shape && tools::solid_form(self.shown_form()) =>
+            {
+                return None;
+            }
+            Control::Fill => self.render_fill_choice(cx),
             Control::TextStyle => self.control_button(
                 "screenshot-tool-text-style",
                 ToolPopover::TextStyle,
@@ -1413,7 +1683,9 @@ impl ScreenshotEditorWindow {
                 continue;
             };
             let label = match control {
-                Control::Color | Control::Lock => None,
+                Control::Color | Control::Lock | Control::Fill => None,
+                Control::CalloutStyle => Some(tr::screenshot_tools::control::callout_style()),
+                Control::ShapeForm => Some(tr::screenshot_tools::control::shape_form()),
                 Control::Size | Control::TextSize => {
                     Some(tr::screenshot_tools::control::size_label())
                 }
@@ -1551,10 +1823,12 @@ impl ScreenshotEditorWindow {
             .fill(theme.blue_9.into())
             .thumb(px(14.), gpui::white(), Some(theme.gray_6.into()))
             .thumb_width(px(20.))
-            .on_drag_start(cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                this.begin_tool_slider(slider, event.position, window, cx);
-            })),
+            .on_drag_start(cx.listener(
+                move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.begin_tool_slider(slider, event.position, window, cx);
+                },
+            )),
         )
     }
 
@@ -1678,16 +1952,38 @@ impl ScreenshotEditorWindow {
             ToolPopover::RedactStyle => self.render_redact_popover(cx),
             ToolPopover::SpotlightShape => self.render_spotlight_popover(cx),
             ToolPopover::CounterStyle => self.render_counter_popover(cx),
+            ToolPopover::CalloutStyle => self.icon_rows(
+                "screenshot-tool-callout",
+                &CALLOUT_STYLES,
+                self.selected()
+                    .filter(|annotation| tools::is_kind(annotation, AnnotationKind::Callout))
+                    .map_or(
+                        self.annotation_state.tools.callout_style,
+                        tools::callout_style_of,
+                    ),
+                callout_style_label,
+                |this, style, window, cx| this.set_callout_style(style, window, cx),
+                cx,
+            ),
+            ToolPopover::ShapeForm => self.icon_rows(
+                "screenshot-tool-shape",
+                &SHAPE_FORMS,
+                self.shown_form(),
+                shape_form_label,
+                |this, form, window, cx| this.set_shape_form(form, window, cx),
+                cx,
+            ),
         };
         let (width, placement) = self.popover_layout(popover);
-        let (anchor_x, anchor_y, anchor_w, anchor_h) = anchor.map_or((16., 12., 42., 28.), |bounds| {
-            (
-                f32::from(bounds.origin.x),
-                f32::from(bounds.origin.y),
-                f32::from(bounds.size.width),
-                f32::from(bounds.size.height),
-            )
-        });
+        let (anchor_x, anchor_y, anchor_w, anchor_h) =
+            anchor.map_or((16., 12., 42., 28.), |bounds| {
+                (
+                    f32::from(bounds.origin.x),
+                    f32::from(bounds.origin.y),
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height),
+                )
+            });
         let (left, top) = match placement {
             Placement::Below => (
                 anchor_x + anchor_w / 2. - width / 2.,
@@ -1808,7 +2104,11 @@ impl ScreenshotEditorWindow {
                 },
                 Placement::Below,
             ),
-            ToolPopover::Size if self.options_tool() == Tool::Text => (119., Placement::Over),
+            ToolPopover::Size if matches!(self.options_tool(), Tool::Text | Tool::Callout) => {
+                (119., Placement::Over)
+            }
+            ToolPopover::CalloutStyle => (150., Placement::Over),
+            ToolPopover::ShapeForm => (190., Placement::Over),
             ToolPopover::Size => (61., Placement::Centered),
             ToolPopover::ArrowStyle => (149., Placement::Over),
             ToolPopover::TextStyle => (187., Placement::Over),
@@ -1883,7 +2183,9 @@ impl ScreenshotEditorWindow {
             .gap(px(SWATCH_PITCH - SWATCH))
             .pt(px(7.))
             .pb(px(8.))
-            .when(!names && !self.annotation_state.custom_open, |this| this.items_center());
+            .when(!names && !self.annotation_state.custom_open, |this| {
+                this.items_center()
+            });
         for (hex, name) in tools::PALETTE {
             let selected = current.eq_ignore_ascii_case(hex);
             let hex_owned = hex.to_string();
@@ -1894,7 +2196,9 @@ impl ScreenshotEditorWindow {
                     .flex_row()
                     .items_center()
                     .gap(px(10.))
-                    .when(names || self.annotation_state.custom_open, |this| this.px(px(8.)))
+                    .when(names || self.annotation_state.custom_open, |this| {
+                        this.px(px(8.))
+                    })
                     .text_size(px(13.))
                     .text_color(theme.gray_12)
                     .child(swatch(hex, selected))
@@ -1936,9 +2240,16 @@ impl ScreenshotEditorWindow {
                             .border_1()
                             .border_color(theme.gray_7)
                             .when(custom_open, |this| this.bg(theme.gray_5))
-                            .child(svg().path("icons/palette.svg").size(px(14.)).text_color(theme.gray_12)),
+                            .child(
+                                svg()
+                                    .path("icons/palette.svg")
+                                    .size(px(14.))
+                                    .text_color(theme.gray_12),
+                            ),
                     )
-                    .when(names, |this| this.child(tr::screenshot_tools::color::custom()))
+                    .when(names, |this| {
+                        this.child(tr::screenshot_tools::color::custom())
+                    })
                     .on_click(cx.listener(|this, _, _window, cx| {
                         cx.stop_propagation();
                         this.annotation_state.custom_open = !this.annotation_state.custom_open;
@@ -1978,13 +2289,17 @@ impl ScreenshotEditorWindow {
             let show_badge = hovered.as_deref() == Some(color.as_str());
             saved = saved.child(
                 div()
-                    .id(SharedString::from(format!("screenshot-tool-favorite-{slot}")))
+                    .id(SharedString::from(format!(
+                        "screenshot-tool-favorite-{slot}"
+                    )))
                     .relative()
                     .child(swatch(&color, selected))
                     .when(show_badge, |this| {
                         this.child(
                             div()
-                                .id(SharedString::from(format!("screenshot-tool-favorite-x-{slot}")))
+                                .id(SharedString::from(format!(
+                                    "screenshot-tool-favorite-x-{slot}"
+                                )))
                                 .absolute()
                                 .left(px(-4.))
                                 .top(px(-4.))
@@ -1996,7 +2311,12 @@ impl ScreenshotEditorWindow {
                                 .border_1()
                                 .border_color(gpui::white())
                                 .bg(gpui::rgb(0x3a3a3c))
-                                .child(svg().path("icons/x.svg").size(px(7.)).text_color(gpui::white()))
+                                .child(
+                                    svg()
+                                        .path("icons/x.svg")
+                                        .size(px(7.))
+                                        .text_color(gpui::white()),
+                                )
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _, _window, cx| {
                                     cx.stop_propagation();
@@ -2017,7 +2337,8 @@ impl ScreenshotEditorWindow {
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
                             cx.stop_propagation();
-                            this.annotation_state.favorite_menu = Some((menu.clone(), event.position));
+                            this.annotation_state.favorite_menu =
+                                Some((menu.clone(), event.position));
                             cx.notify();
                         }),
                     )
@@ -2038,7 +2359,12 @@ impl ScreenshotEditorWindow {
             .rounded_full()
             .bg(theme.gray_4)
             .hover(|style| style.bg(theme.gray_5))
-            .child(svg().path("icons/chevron-left.svg").size(px(12.)).text_color(theme.gray_12))
+            .child(
+                svg()
+                    .path("icons/chevron-left.svg")
+                    .size(px(12.))
+                    .text_color(theme.gray_12),
+            )
             .on_click(cx.listener(|this, _, _window, cx| {
                 cx.stop_propagation();
                 this.annotation_state.custom_open = false;
@@ -2073,7 +2399,9 @@ impl ScreenshotEditorWindow {
         let (hue, sat, val) = self.picker_hsv(current);
         let rgb = ui::hsv_to_rgb(hue, sat, val);
         let hue_rgb = ui::hsv_to_rgb(hue, 1., 1.);
-        let color = |rgb: [u8; 3]| -> Hsla { gpui::rgb(u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]])).into() };
+        let color = |rgb: [u8; 3]| -> Hsla {
+            gpui::rgb(u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]])).into()
+        };
         let sv_cell = self.annotation_state.picker_sv.clone();
         let hue_cell = self.annotation_state.picker_hue.clone();
         const HUE_LEGS: [([u8; 3], [u8; 3]); 6] = [
@@ -2097,9 +2425,12 @@ impl ScreenshotEditorWindow {
                 gpui::linear_color_stop(color(hue_rgb), 1.),
             ))
             .child(
-                canvas(move |bounds, _, _| sv_cell.set(Some(bounds)), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                canvas(
+                    move |bounds, _, _| sv_cell.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             )
             .child(div().size_full().bg(gpui::linear_gradient(
                 180.,
@@ -2130,9 +2461,12 @@ impl ScreenshotEditorWindow {
             .flex_1()
             .h(px(10.))
             .child(
-                canvas(move |bounds, _, _| hue_cell.set(Some(bounds)), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                canvas(
+                    move |bounds, _, _| hue_cell.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             )
             .child(
                 div()
@@ -2243,7 +2577,12 @@ impl ScreenshotEditorWindow {
                     .hover(|style| style.bg(theme.blue_10))
                     .text_size(px(13.))
                     .text_color(gpui::white())
-                    .child(svg().path("icons/plus.svg").size(px(12.)).text_color(gpui::white()))
+                    .child(
+                        svg()
+                            .path("icons/plus.svg")
+                            .size(px(12.))
+                            .text_color(gpui::white()),
+                    )
                     .child(tr::screenshot_tools::color::add_to_my_colors())
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
@@ -2356,7 +2695,10 @@ impl ScreenshotEditorWindow {
     }
 
     fn remove_favorite(&mut self, color: &str, cx: &mut Context<Self>) {
-        self.annotation_state.tools.favorites.retain(|entry| entry != color);
+        self.annotation_state
+            .tools
+            .favorites
+            .retain(|entry| entry != color);
         if self.annotation_state.favorite_hover.as_deref() == Some(color) {
             self.annotation_state.favorite_hover = None;
         }
@@ -2369,7 +2711,9 @@ impl ScreenshotEditorWindow {
         let current = self.current_color();
         let favorites = &mut self.annotation_state.tools.favorites;
         if let Some(index) = favorites.iter().position(|entry| entry == color)
-            && !favorites.iter().any(|entry| entry.eq_ignore_ascii_case(&current))
+            && !favorites
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(&current))
         {
             favorites[index] = current;
         }
@@ -2397,26 +2741,30 @@ impl ScreenshotEditorWindow {
                 .bg(theme.gray_2)
                 .shadow_lg()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(self.popover_row(
-                    SharedString::from("screenshot-tool-favorite-update"),
-                    28.,
-                    div()
-                        .px(px(10.))
-                        .child(tr::screenshot_tools::color::update_with_current())
-                        .into_any_element(),
-                    move |this, _window, cx| this.update_favorite(&update, cx),
-                    cx,
-                ))
-                .child(self.popover_row(
-                    SharedString::from("screenshot-tool-favorite-delete"),
-                    28.,
-                    div()
-                        .px(px(10.))
-                        .child(tr::screenshot_tools::color::delete())
-                        .into_any_element(),
-                    move |this, _window, cx| this.remove_favorite(&delete, cx),
-                    cx,
-                ))
+                .child(
+                    self.popover_row(
+                        SharedString::from("screenshot-tool-favorite-update"),
+                        28.,
+                        div()
+                            .px(px(10.))
+                            .child(tr::screenshot_tools::color::update_with_current())
+                            .into_any_element(),
+                        move |this, _window, cx| this.update_favorite(&update, cx),
+                        cx,
+                    ),
+                )
+                .child(
+                    self.popover_row(
+                        SharedString::from("screenshot-tool-favorite-delete"),
+                        28.,
+                        div()
+                            .px(px(10.))
+                            .child(tr::screenshot_tools::color::delete())
+                            .into_any_element(),
+                        move |this, _window, cx| this.remove_favorite(&delete, cx),
+                        cx,
+                    ),
+                )
                 .into_any_element(),
         )
     }
@@ -2507,38 +2855,36 @@ impl ScreenshotEditorWindow {
             .and_then(tools::size_of)
             .unwrap_or_else(|| self.annotation_state.tools.size_for(tool));
         let mut column = div().flex().flex_col();
-        if tool == Tool::Text {
+        if matches!(tool, Tool::Text | Tool::Callout) {
             for size in tools::TEXT_SIZES {
                 let selected = (size - current).abs() < 0.5;
                 let preview = (size as f32).clamp(10., 30.);
-                column = column.child(self.popover_row(
-                    SharedString::from(format!("screenshot-tool-text-size-{size}")),
-                    (preview * 1.25).max(24.),
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .w_full()
-                        .px(px(10.))
-                        .child(
-                            div()
-                                .w(px(14.))
-                                .when(selected, |this| this.child("✓")),
-                        )
-                        .child(div().flex_1().text_size(px(preview)).child("Aa"))
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .child(tr::screenshot_tools::control::points(size as i64)),
-                        )
-                        .into_any_element(),
-                    move |this, window, cx| {
-                        this.fade_out_tool_popover(cx);
-                        this.set_tool_size(size, window, cx);
-                    },
-                    cx,
-                ));
+                column = column.child(
+                    self.popover_row(
+                        SharedString::from(format!("screenshot-tool-text-size-{size}")),
+                        (preview * 1.25).max(24.),
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .px(px(10.))
+                            .child(div().w(px(14.)).when(selected, |this| this.child("✓")))
+                            .child(div().flex_1().text_size(px(preview)).child("Aa"))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .child(tr::screenshot_tools::control::points(size as i64)),
+                            )
+                            .into_any_element(),
+                        move |this, window, cx| {
+                            this.fade_out_tool_popover(cx);
+                            this.set_tool_size(size, window, cx);
+                        },
+                        cx,
+                    ),
+                );
             }
             return div()
                 .id("screenshot-tool-text-sizes")
@@ -2551,22 +2897,24 @@ impl ScreenshotEditorWindow {
         let selected_index = tools::nearest_index(sizes, current);
         for (index, size) in sizes.iter().copied().enumerate() {
             let preview = line_sample(LINE_SAMPLE_WEIGHTS[index], index == selected_index, theme);
-            column = column.child(self.popover_row(
-                SharedString::from(format!("screenshot-tool-size-{index}")),
-                MENU_ROW,
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w_full()
-                    .child(preview)
-                    .into_any_element(),
-                move |this, window, cx| {
-                    this.fade_out_tool_popover(cx);
-                    this.set_tool_size(size, window, cx);
-                },
-                cx,
-            ));
+            column = column.child(
+                self.popover_row(
+                    SharedString::from(format!("screenshot-tool-size-{index}")),
+                    MENU_ROW,
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w_full()
+                        .child(preview)
+                        .into_any_element(),
+                    move |this, window, cx| {
+                        this.fade_out_tool_popover(cx);
+                        this.set_tool_size(size, window, cx);
+                    },
+                    cx,
+                ),
+            );
         }
         column.into_any_element()
     }
@@ -2576,32 +2924,37 @@ impl ScreenshotEditorWindow {
         let current = self
             .selected()
             .filter(|annotation| annotation.annotation_type == AnnotationType::Arrow)
-            .map_or(self.annotation_state.tools.arrow_style, tools::arrow_style_of);
+            .map_or(
+                self.annotation_state.tools.arrow_style,
+                tools::arrow_style_of,
+            );
         let mut column = div().flex().flex_col();
         for (style, icon) in ARROW_STYLES {
             let selected = style == current;
-            column = column.child(self.popover_row(
-                SharedString::from(format!("screenshot-tool-arrow-{style:?}")),
-                MENU_ROW_TALL,
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(28.))
-                    .px(px(12.))
-                    .child(svg().path(icon).size(px(28.)).text_color(if selected {
-                        emphasis(theme)
-                    } else {
-                        theme.gray_10.into()
-                    }))
-                    .child(arrow_style_label(style))
-                    .into_any_element(),
-                move |this, window, cx| {
-                    this.fade_out_tool_popover(cx);
-                    this.set_arrow_style(style, window, cx);
-                },
-                cx,
-            ));
+            column = column.child(
+                self.popover_row(
+                    SharedString::from(format!("screenshot-tool-arrow-{style:?}")),
+                    MENU_ROW_TALL,
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(28.))
+                        .px(px(12.))
+                        .child(svg().path(icon).size(px(28.)).text_color(if selected {
+                            emphasis(theme)
+                        } else {
+                            theme.gray_10.into()
+                        }))
+                        .child(arrow_style_label(style))
+                        .into_any_element(),
+                    move |this, window, cx| {
+                        this.fade_out_tool_popover(cx);
+                        this.set_arrow_style(style, window, cx);
+                    },
+                    cx,
+                ),
+            );
         }
         column.into_any_element()
     }
@@ -2651,39 +3004,37 @@ impl ScreenshotEditorWindow {
                         .into_any_element()
                 })
             });
-            let sample = div()
-                .w(px(52.))
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .relative()
-                        .when_some(look.boxed, |this, (fill, radius)| {
-                            this.bg(rgba_hsla(fill))
-                                .px(px(5.))
-                                .rounded(px((radius as f32).min(10.)))
-                        })
-                        .when_some(ring, |this, ring| this.children(ring))
-                        .child(word(rgba_hsla(look.color)).relative()),
-                );
-            column = column.child(self.popover_row(
-                SharedString::from(format!("screenshot-tool-text-style-{style:?}")),
-                MENU_ROW_TALL,
+            let sample = div().w(px(52.)).flex().justify_center().child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(18.))
-                    .px(px(15.))
-                    .child(sample)
-                    .child(text_style_label(style))
-                    .into_any_element(),
-                move |this, window, cx| {
-                    this.fade_out_tool_popover(cx);
-                    this.set_text_style(style, window, cx);
-                },
-                cx,
-            ));
+                    .relative()
+                    .when_some(look.boxed, |this, (fill, radius)| {
+                        this.bg(rgba_hsla(fill))
+                            .px(px(5.))
+                            .rounded(px((radius as f32).min(10.)))
+                    })
+                    .when_some(ring, |this, ring| this.children(ring))
+                    .child(word(rgba_hsla(look.color)).relative()),
+            );
+            column = column.child(
+                self.popover_row(
+                    SharedString::from(format!("screenshot-tool-text-style-{style:?}")),
+                    MENU_ROW_TALL,
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(18.))
+                        .px(px(15.))
+                        .child(sample)
+                        .child(text_style_label(style))
+                        .into_any_element(),
+                    move |this, window, cx| {
+                        this.fade_out_tool_popover(cx);
+                        this.set_text_style(style, window, cx);
+                    },
+                    cx,
+                ),
+            );
         }
         column.into_any_element()
     }
@@ -2701,28 +3052,30 @@ impl ScreenshotEditorWindow {
         let mut column = div().flex().flex_col();
         for (entry, icon) in entries.iter().copied() {
             let selected = entry == current;
-            column = column.child(self.popover_row(
-                SharedString::from(format!("{prefix}-{entry:?}")),
-                MENU_ROW,
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(14.))
-                    .px(px(8.))
-                    .child(svg().path(icon).size(px(16.)).text_color(if selected {
-                        emphasis(theme)
-                    } else {
-                        theme.gray_10.into()
-                    }))
-                    .child(label(entry))
-                    .into_any_element(),
-                move |this, window, cx| {
-                    this.fade_out_tool_popover(cx);
-                    choose(this, entry, window, cx);
-                },
-                cx,
-            ));
+            column = column.child(
+                self.popover_row(
+                    SharedString::from(format!("{prefix}-{entry:?}")),
+                    MENU_ROW,
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(14.))
+                        .px(px(8.))
+                        .child(svg().path(icon).size(px(16.)).text_color(if selected {
+                            emphasis(theme)
+                        } else {
+                            theme.gray_10.into()
+                        }))
+                        .child(label(entry))
+                        .into_any_element(),
+                    move |this, window, cx| {
+                        this.fade_out_tool_popover(cx);
+                        choose(this, entry, window, cx);
+                    },
+                    cx,
+                ),
+            );
         }
         column.into_any_element()
     }
@@ -2747,37 +3100,44 @@ impl ScreenshotEditorWindow {
         let current = self
             .selected()
             .filter(|annotation| tools::is_kind(annotation, AnnotationKind::Spotlight))
-            .map_or(self.annotation_state.tools.spotlight_shape, tools::spotlight_shape_of);
+            .map_or(
+                self.annotation_state.tools.spotlight_shape,
+                tools::spotlight_shape_of,
+            );
         let mut column = div().flex().flex_col();
         for (shape, icon) in SPOTLIGHT_SHAPES {
             let selected = shape == current;
             column = column.child(
                 div()
-                    .id(SharedString::from(format!("screenshot-tool-spotlight-tip-{shape:?}")))
+                    .id(SharedString::from(format!(
+                        "screenshot-tool-spotlight-tip-{shape:?}"
+                    )))
                     .tooltip_show_delay(tools::TOOL_TOOLTIP_DELAY)
                     .tooltip(move |_window, cx| {
                         ToolTooltip::view(spotlight_shape_label(shape), theme, cx)
                     })
-                    .child(self.popover_row(
-                        SharedString::from(format!("screenshot-tool-spotlight-{shape:?}")),
-                        MENU_ROW,
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w_full()
-                            .child(svg().path(icon).size(px(16.)).text_color(if selected {
-                                emphasis(theme)
-                            } else {
-                                theme.gray_10.into()
-                            }))
-                            .into_any_element(),
-                        move |this, window, cx| {
-                            this.fade_out_tool_popover(cx);
-                            this.set_spotlight_shape(shape, window, cx);
-                        },
-                        cx,
-                    )),
+                    .child(
+                        self.popover_row(
+                            SharedString::from(format!("screenshot-tool-spotlight-{shape:?}")),
+                            MENU_ROW,
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .w_full()
+                                .child(svg().path(icon).size(px(16.)).text_color(if selected {
+                                    emphasis(theme)
+                                } else {
+                                    theme.gray_10.into()
+                                }))
+                                .into_any_element(),
+                            move |this, window, cx| {
+                                this.fade_out_tool_popover(cx);
+                                this.set_spotlight_shape(shape, window, cx);
+                            },
+                            cx,
+                        ),
+                    ),
             );
         }
         column.into_any_element()
@@ -2790,24 +3150,26 @@ impl ScreenshotEditorWindow {
         let mut column = div().flex().flex_col();
         for entry in COUNTER_STYLES {
             let selected = entry == style;
-            column = column.child(self.popover_row(
-                SharedString::from(format!("screenshot-tool-counter-{entry:?}")),
-                MENU_ROW,
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(9.))
-                    .px(px(8.))
-                    .child(div().w(px(14.)).when(selected, |this| this.child("✓")))
-                    .child(counter_style_sample(entry))
-                    .into_any_element(),
-                move |this, window, cx| {
-                    let (_, start) = this.counter_choice();
-                    this.set_counter_style(entry, start, window, cx);
-                },
-                cx,
-            ));
+            column = column.child(
+                self.popover_row(
+                    SharedString::from(format!("screenshot-tool-counter-{entry:?}")),
+                    MENU_ROW,
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(9.))
+                        .px(px(8.))
+                        .child(div().w(px(14.)).when(selected, |this| this.child("✓")))
+                        .child(counter_style_sample(entry))
+                        .into_any_element(),
+                    move |this, window, cx| {
+                        let (_, start) = this.counter_choice();
+                        this.set_counter_style(entry, start, window, cx);
+                    },
+                    cx,
+                ),
+            );
         }
         let hairline = || div().h(px(1.)).mx(px(10.)).bg(theme.gray_5);
         let stepper = |id: &'static str, icon: &'static str, delta: i64| {
@@ -2861,7 +3223,11 @@ impl ScreenshotEditorWindow {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(stepper("screenshot-tool-counter-up", "icons/chevron-up.svg", 1))
+                                    .child(stepper(
+                                        "screenshot-tool-counter-up",
+                                        "icons/chevron-up.svg",
+                                        1,
+                                    ))
                                     .child(stepper(
                                         "screenshot-tool-counter-down",
                                         "icons/chevron-down.svg",
@@ -2876,9 +3242,12 @@ impl ScreenshotEditorWindow {
                     .id("screenshot-tool-counter-size-row")
                     .relative()
                     .child(
-                        canvas(move |bounds, _, _| size_row.set(Some(bounds)), |_, _, _, _| {})
-                            .absolute()
-                            .size_full(),
+                        canvas(
+                            move |bounds, _, _| size_row.set(Some(bounds)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
                     )
                     .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
                         if *hovered && !this.annotation_state.counter_size_open {
@@ -2886,30 +3255,32 @@ impl ScreenshotEditorWindow {
                             cx.notify();
                         }
                     }))
-                    .child(self.popover_row(
-                        SharedString::from("screenshot-tool-counter-size"),
-                        33.,
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .w_full()
-                            .px(px(10.))
-                            .child(tr::screenshot_tools::counter::size_label())
-                            .child(
-                                svg()
-                                    .path("icons/chevron-right.svg")
-                                    .size(px(12.))
-                                    .text_color(theme.gray_11),
-                            )
-                            .into_any_element(),
-                        |this, _window, cx| {
-                            this.annotation_state.counter_size_open = true;
-                            cx.notify();
-                        },
-                        cx,
-                    )),
+                    .child(
+                        self.popover_row(
+                            SharedString::from("screenshot-tool-counter-size"),
+                            33.,
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .w_full()
+                                .px(px(10.))
+                                .child(tr::screenshot_tools::counter::size_label())
+                                .child(
+                                    svg()
+                                        .path("icons/chevron-right.svg")
+                                        .size(px(12.))
+                                        .text_color(theme.gray_11),
+                                )
+                                .into_any_element(),
+                            |this, _window, cx| {
+                                this.annotation_state.counter_size_open = true;
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    ),
             );
         column.into_any_element()
     }
@@ -2931,24 +3302,26 @@ impl ScreenshotEditorWindow {
         let mut column = div().flex().flex_col();
         for size in tools::COUNTER_SIZES {
             let selected = (size - current).abs() < 0.5;
-            column = column.child(self.popover_row(
-                SharedString::from(format!("screenshot-tool-counter-size-{size}")),
-                24.5,
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .w_full()
-                    .px(px(8.))
-                    .child(div().w(px(16.)).when(selected, |this| this.child("✓")))
-                    .child(tr::screenshot_tools::control::points(size as i64))
-                    .into_any_element(),
-                move |this, window, cx| {
-                    this.fade_out_tool_popover(cx);
-                    this.set_counter_size(size, window, cx);
-                },
-                cx,
-            ));
+            column = column.child(
+                self.popover_row(
+                    SharedString::from(format!("screenshot-tool-counter-size-{size}")),
+                    24.5,
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .w_full()
+                        .px(px(8.))
+                        .child(div().w(px(16.)).when(selected, |this| this.child("✓")))
+                        .child(tr::screenshot_tools::control::points(size as i64))
+                        .into_any_element(),
+                    move |this, window, cx| {
+                        this.fade_out_tool_popover(cx);
+                        this.set_counter_size(size, window, cx);
+                    },
+                    cx,
+                ),
+            );
         }
         Some(
             div()
@@ -2988,7 +3361,11 @@ impl ScreenshotEditorWindow {
             .selected()
             .is_some_and(|annotation| tools::is_kind(annotation, AnnotationKind::Counter))
         {
-            self.edit_selected(move |annotation| tools::apply_counter_size(annotation, size), window, cx);
+            self.edit_selected(
+                move |annotation| tools::apply_counter_size(annotation, size),
+                window,
+                cx,
+            );
         }
         cx.notify();
     }
@@ -3012,7 +3389,10 @@ fn line_sample(weight: f32, selected: bool, theme: Theme) -> AnyElement {
         |_, _, _| {},
         move |bounds, _, window, _| {
             let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-            let (from, to) = (gpui::point(px(x + 3.), px(y + 15.)), gpui::point(px(x + 15.), px(y + 3.)));
+            let (from, to) = (
+                gpui::point(px(x + 3.), px(y + 15.)),
+                gpui::point(px(x + 15.), px(y + 3.)),
+            );
             let mut builder = PathBuilder::stroke(px(weight));
             builder.move_to(from);
             builder.line_to(to);

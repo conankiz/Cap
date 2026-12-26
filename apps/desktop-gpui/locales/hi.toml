@@ -5671,6 +5671,12 @@ double = "दोहरा"
 fancy = "पतला होता"
 standard = "मानक"
 
+[screenshot_tools.callout]
+cloud = "विचार बादल"
+ellipse = "दीर्घवृत्त"
+rounded = "गोल किनारे"
+square = "चौकोर"
+
 [screenshot_tools.color]
 add_to_my_colors = "रंग सहेजें"
 black = "काला"
@@ -5692,14 +5698,18 @@ yellow = "पीला"
 
 [screenshot_tools.control]
 arrow_style = "तीर की शैली"
+callout_style = "कॉलआउट शैली"
 counter_style = "काउंटर शैली"
 dim = "मंद"
+filled = "भरा हुआ"
 intensity = "तीव्रता"
 lock_canvas = "कैनवस लॉक करें"
 more_colors = "और रंग"
 none = "रूप बदलने के लिए कोई टूल चुनें या कोई आकार चुनें।"
+outline = "रूपरेखा"
 points = "{size} pt"
 redact_style = "छिपाने की शैली"
+shape_form = "आकृति"
 size_label = "आकार"
 spotlight_shape = "स्पॉटलाइट का आकार"
 text_style = "टेक्स्ट शैली"
@@ -5711,6 +5721,7 @@ starting_number = "यहाँ से शुरू"
 
 [screenshot_tools.keys]
 arrow = "तीर टूल"
+callout = "कॉलआउट टूल"
 counter = "काउंटर टूल"
 decrease_size = "टूल का आकार घटाएँ"
 description = "स्क्रीनशॉट एडिटर की कुंजियाँ। बदलने के लिए किसी पर क्लिक करें।"
@@ -5720,6 +5731,7 @@ filled_rectangle = "भरा हुआ आयत टूल"
 highlighter = "हाइलाइटर टूल"
 increase_size = "टूल का आकार बढ़ाएँ"
 line = "रेखा टूल"
+more_shapes = "और आकृतियाँ टूल"
 move_tool = "खिसकाएँ टूल"
 rectangle = "आयत टूल"
 redact = "छिपाएँ टूल"
@@ -5743,6 +5755,16 @@ show_color_names = "रंगों के नाम दिखाएँ"
 smooth_drawing = "स्मूद ड्रॉइंग"
 tools = "टूल"
 
+[screenshot_tools.shape]
+check = "सही का निशान"
+cross = "क्रॉस"
+diamond = "समचतुर्भुज"
+heart = "दिल"
+hexagon = "षट्भुज"
+pentagon = "पंचभुज"
+star = "तारा"
+triangle = "त्रिभुज"
+
 [screenshot_tools.spotlight]
 ellipse = "दीर्घवृत्त"
 rectangle = "आयत"
@@ -5760,19 +5782,20 @@ standard = "मानक"
 
 [screenshot_tools.tool]
 arrow = "तीर"
+callout = "कॉलआउट"
 counter = "काउंटर"
 draw = "ड्रॉ"
 ellipse = "दीर्घवृत्त"
 filled_rectangle = "भरा हुआ आयत"
 highlighter = "हाइलाइटर"
 line = "रेखा"
+more_shapes = "और आकृतियाँ"
 move_tool = "खिसकाएँ"
 rectangle = "आयत"
 redact = "छिपाएँ"
 spotlight = "स्पॉटलाइट"
 text_tool = "टेक्स्ट"
 with_key = "{action} ({key})"
-
 
 [screenshot_canvas.add]
 choose_file = "किसी फ़ाइल से…"

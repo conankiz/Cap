@@ -5673,6 +5673,12 @@ double = "Double"
 fancy = "Tapered"
 standard = "Standard"
 
+[screenshot_tools.callout]
+cloud = "Thought cloud"
+ellipse = "Ellipse"
+rounded = "Rounded"
+square = "Square"
+
 [screenshot_tools.color]
 add_to_my_colors = "Save color"
 black = "Black"
@@ -5694,14 +5700,18 @@ yellow = "Yellow"
 
 [screenshot_tools.control]
 arrow_style = "Arrow style"
+callout_style = "Callout style"
 counter_style = "Counter style"
 dim = "Dim"
+filled = "Filled"
 intensity = "Intensity"
 lock_canvas = "Lock canvas"
 more_colors = { text = "More colors", context = "Tooltip on the + after the color swatches in the screenshot editor: opens custom and saved colors." }
 none = "Pick a tool or select a shape to change how it looks."
+outline = { text = "Outline", context = "A shape drawn as a line only, the other choice being Filled." }
 points = { text = "{size} pt", context = "A text size in the screenshot editor, for example 30 pt. {size} is a whole number." }
 redact_style = "Redaction style"
+shape_form = "Shape"
 size_label = "Size"
 spotlight_shape = "Spotlight shape"
 text_style = "Text style"
@@ -5713,6 +5723,7 @@ starting_number = "Start at"
 
 [screenshot_tools.keys]
 arrow = "Arrow tool"
+callout = "Callout tool"
 counter = "Counter tool"
 decrease_size = "Decrease tool size"
 description = "Keys for the screenshot editor. Click one to change it."
@@ -5722,6 +5733,7 @@ filled_rectangle = "Filled rectangle tool"
 highlighter = "Highlighter tool"
 increase_size = "Increase tool size"
 line = "Line tool"
+more_shapes = "More shapes tool"
 move_tool = "Move tool"
 rectangle = "Rectangle tool"
 redact = "Redact tool"
@@ -5745,6 +5757,16 @@ show_color_names = "Show color names"
 smooth_drawing = "Smooth drawing"
 tools = "Tools"
 
+[screenshot_tools.shape]
+check = "Check mark"
+cross = "Cross"
+diamond = "Diamond"
+heart = "Heart"
+hexagon = "Hexagon"
+pentagon = "Pentagon"
+star = "Star"
+triangle = "Triangle"
+
 [screenshot_tools.spotlight]
 ellipse = "Ellipse"
 rectangle = "Rectangle"
@@ -5762,19 +5784,20 @@ standard = "Standard"
 
 [screenshot_tools.tool]
 arrow = "Arrow"
+callout = { text = "Callout", context = "A speech bubble with text and a tail that points at something, in the screenshot editor." }
 counter = "Counter"
 draw = "Draw"
 ellipse = "Ellipse"
 filled_rectangle = "Filled rectangle"
 highlighter = "Highlighter"
 line = "Line"
+more_shapes = "More shapes"
 move_tool = "Move"
 rectangle = "Rectangle"
 redact = "Redact"
 spotlight = "Spotlight"
 text_tool = "Text"
 with_key = { text = "{action} ({key})", context = "Tooltip on a screenshot editor tool: the tool name, then its key, for example Rectangle (R)." }
-
 
 [screenshot_canvas.add]
 choose_file = "From a file…"

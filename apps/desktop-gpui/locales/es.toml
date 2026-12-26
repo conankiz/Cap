@@ -5671,6 +5671,12 @@ double = "Doble"
 fancy = "Afilada"
 standard = "Estándar"
 
+[screenshot_tools.callout]
+cloud = "Nube de pensamiento"
+ellipse = "Elipse"
+rounded = "Redondeado"
+square = "Cuadrado"
+
 [screenshot_tools.color]
 add_to_my_colors = "Guardar color"
 black = "Negro"
@@ -5692,14 +5698,18 @@ yellow = "Amarillo"
 
 [screenshot_tools.control]
 arrow_style = "Estilo de flecha"
+callout_style = "Estilo de globo"
 counter_style = "Estilo del contador"
 dim = "Oscurecer"
+filled = "Relleno"
 intensity = "Intensidad"
 lock_canvas = "Bloquear lienzo"
 more_colors = "Más colores"
 none = "Elige una herramienta o selecciona una forma para cambiar su aspecto."
+outline = "Contorno"
 points = "{size} pt"
 redact_style = "Estilo de ocultación"
+shape_form = "Forma"
 size_label = "Tamaño"
 spotlight_shape = "Forma del foco"
 text_style = "Estilo de texto"
@@ -5711,6 +5721,7 @@ starting_number = "Empezar en"
 
 [screenshot_tools.keys]
 arrow = "Herramienta Flecha"
+callout = "Herramienta de globo"
 counter = "Herramienta Contador"
 decrease_size = "Reducir tamaño de herramienta"
 description = "Teclas del editor de capturas. Haz clic en una para cambiarla."
@@ -5720,6 +5731,7 @@ filled_rectangle = "Herramienta Rectángulo relleno"
 highlighter = "Herramienta Resaltador"
 increase_size = "Aumentar tamaño de herramienta"
 line = "Herramienta Línea"
+more_shapes = "Herramienta de más formas"
 move_tool = "Herramienta Mover"
 rectangle = "Herramienta Rectángulo"
 redact = "Herramienta Ocultar"
@@ -5743,6 +5755,16 @@ show_color_names = "Mostrar nombres de colores"
 smooth_drawing = "Dibujo suavizado"
 tools = "Herramientas"
 
+[screenshot_tools.shape]
+check = "Marca de verificación"
+cross = "Cruz"
+diamond = "Rombo"
+heart = "Corazón"
+hexagon = "Hexágono"
+pentagon = "Pentágono"
+star = "Estrella"
+triangle = "Triángulo"
+
 [screenshot_tools.spotlight]
 ellipse = "Elipse"
 rectangle = "Rectángulo"
@@ -5760,19 +5782,20 @@ standard = "Estándar"
 
 [screenshot_tools.tool]
 arrow = "Flecha"
+callout = "Globo"
 counter = "Contador"
 draw = "Dibujar"
 ellipse = "Elipse"
 filled_rectangle = "Rectángulo relleno"
 highlighter = "Resaltador"
 line = "Línea"
+more_shapes = "Más formas"
 move_tool = "Mover"
 rectangle = "Rectángulo"
 redact = "Ocultar"
 spotlight = "Foco"
 text_tool = "Texto"
 with_key = "{action} ({key})"
-
 
 [screenshot_canvas.add]
 choose_file = "Desde un archivo…"

@@ -1,22 +1,34 @@
-
-use cap_project::{Annotation, AnnotationType, ProjectConfiguration, XY};
+use cap_project::{Annotation, AnnotationKind, AnnotationType, ProjectConfiguration, XY};
 use cap_rendering::{ProjectUniforms, RenderOptions};
 use gpui::{Context, Window};
 
 use super::model::{Affine, CanvasEdit};
 use crate::screenshot_annotations as annotations;
 use crate::screenshot_editor::ScreenshotEditorWindow;
+use crate::screenshot_tools as tools;
 
 pub fn remap_annotations(list: &mut [Annotation], map: &Affine) {
     for annotation in list {
+        if tools::is_kind(annotation, AnnotationKind::Callout) {
+            remap_callout(annotation, map);
+            continue;
+        }
         let start = map.apply((annotation.x, annotation.y));
         let end = map.apply((
             annotation.x + annotation.width,
             annotation.y + annotation.height,
         ));
         let absolute_points: Option<Vec<(f64, f64)>> = annotation.points.as_ref().map(|points| {
-            let width = if annotation.width == 0. { 1. } else { annotation.width };
-            let height = if annotation.height == 0. { 1. } else { annotation.height };
+            let width = if annotation.width == 0. {
+                1.
+            } else {
+                annotation.width
+            };
+            let height = if annotation.height == 0. {
+                1.
+            } else {
+                annotation.height
+            };
             points
                 .iter()
                 .map(|p| map.apply((annotation.x + p[0] * width, annotation.y + p[1] * height)))
@@ -39,8 +51,16 @@ pub fn remap_annotations(list: &mut [Annotation], map: &Affine) {
         }
 
         if let Some(points) = absolute_points {
-            let width = if annotation.width == 0. { 1. } else { annotation.width };
-            let height = if annotation.height == 0. { 1. } else { annotation.height };
+            let width = if annotation.width == 0. {
+                1.
+            } else {
+                annotation.width
+            };
+            let height = if annotation.height == 0. {
+                1.
+            } else {
+                annotation.height
+            };
             annotation.points = Some(
                 points
                     .into_iter()
@@ -49,6 +69,21 @@ pub fn remap_annotations(list: &mut [Annotation], map: &Affine) {
             );
         }
     }
+}
+
+/// A callout's text stays upright, so its box keeps its own shape around the
+/// moved centre while its tail follows what it points at.
+fn remap_callout(annotation: &mut Annotation, map: &Affine) {
+    let rect = annotations::normalized_rect(annotation);
+    let tip = map.apply(tools::tail_tip(annotation));
+    let center = map.apply((rect.x + rect.width / 2., rect.y + rect.height / 2.));
+    let scale = super::expand::canvas_scale(map);
+    annotation.width = rect.width * scale;
+    annotation.height = rect.height * scale;
+    annotation.x = center.0 - annotation.width / 2.;
+    annotation.y = center.1 - annotation.height / 2.;
+    tools::scale_font(annotation, scale);
+    tools::set_tail_tip(annotation, tip);
 }
 
 /// A canvas edit puts an off-centre image back in the middle of its frame,
@@ -289,7 +324,8 @@ impl ScreenshotEditorWindow {
         if self.project.annotations.is_empty() || self.canvas.reloading {
             return;
         }
-        let (Some(export_tx), Some(info)) = (self.export_tx.clone(), self.canvas.info.clone()) else {
+        let (Some(export_tx), Some(info)) = (self.export_tx.clone(), self.canvas.info.clone())
+        else {
             return;
         };
         let mut config = self.project.clone();
@@ -347,7 +383,7 @@ impl ScreenshotEditorWindow {
                                 &bundle.join(&name),
                                 &super::output::file_meta(&bundle),
                             )
-                                .map(|()| name)
+                            .map(|()| name)
                         })
                         .await
                 }
@@ -417,7 +453,12 @@ impl ScreenshotEditorWindow {
         .detach();
     }
 
-    pub(crate) fn apply_canvas_inset(&mut self, inset: u32, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn apply_canvas_inset(
+        &mut self,
+        inset: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(info) = self.canvas.info.clone() else {
             return;
         };
@@ -478,7 +519,11 @@ impl ScreenshotEditorWindow {
         .cloned() else {
             return;
         };
-        let inset = self.project.background.inset.min(super::background::MAX_INSET);
+        let inset = self
+            .project
+            .background
+            .inset
+            .min(super::background::MAX_INSET);
         if edit == info.edit && inset == info.inset {
             return;
         }
@@ -523,7 +568,8 @@ impl ScreenshotEditorWindow {
                     save_edit
                         .save(&bundle)
                         .map_err(|error| format!("Could not save the canvas edit: {error}"))?;
-                    let source = crate::screenshot_editor::load_source_with_inset(&bundle, Some(inset))?;
+                    let source =
+                        crate::screenshot_editor::load_source_with_inset(&bundle, Some(inset))?;
                     let info = super::canvas_info(&bundle)
                         .ok_or_else(|| "The canvas edit did not load".to_string())?;
                     Ok::<_, String>((source, info))
@@ -577,9 +623,9 @@ impl ScreenshotEditorWindow {
             self.end_slider(cx);
             self.finish_annotation_history_edit(window, cx);
             drop_display_position(&mut self.project, self.frame_size);
-            let old_frame_to_original = self
-                .image_size
-                .and_then(|old_size| frame_to_original(&self.project, old_size, self.frame_size, &old));
+            let old_frame_to_original = self.image_size.and_then(|old_size| {
+                frame_to_original(&self.project, old_size, self.frame_size, &old)
+            });
             if clear_project_crop {
                 self.project.background.crop = None;
             }
@@ -592,7 +638,13 @@ impl ScreenshotEditorWindow {
             self.project.background.inset = new.inset;
             let (frame, transform) = frame_layout(image_size, &self.project);
             if let Some(to_original) = old_frame_to_original {
-                remap_onto(&mut self.project, image_size, &transform, &new, &to_original);
+                remap_onto(
+                    &mut self.project,
+                    image_size,
+                    &transform,
+                    &new,
+                    &to_original,
+                );
             }
             // The alignment was dropped above: the plain layout is where the
             // capture sits.
@@ -664,6 +716,34 @@ mod tests {
     }
 
     #[test]
+    fn a_turned_callout_keeps_its_upright_box_and_what_it_points_at() {
+        let mut made = annotation(AnnotationType::Rectangle, 100., 50., 200., 60.);
+        made.style = Some(cap_project::AnnotationStyle {
+            kind: Some(AnnotationKind::Callout),
+            font_size: Some(20.),
+            ..Default::default()
+        });
+        tools::set_tail_tip(&mut made, (90., 200.));
+        let turn = Affine {
+            a: 0.,
+            b: 2.,
+            c: -2.,
+            d: 0.,
+            tx: 800.,
+            ty: 0.,
+        };
+        let mut list = vec![made];
+        remap_annotations(&mut list, &turn);
+        let turned = &list[0];
+        assert_eq!((turned.width, turned.height), (400., 120.));
+        assert_eq!(tools::callout_font_size(turned), 40.);
+        let tip = tools::tail_tip(turned);
+        assert!((tip.0 - 400.).abs() < 1e-6 && (tip.1 - 180.).abs() < 1e-6);
+        assert_eq!(turned.x + turned.width / 2., 640.);
+        assert_eq!(turned.y + turned.height / 2., 400.);
+    }
+
+    #[test]
     fn a_translation_moves_every_annotation_by_the_same_amount() {
         let mut list = vec![annotation(AnnotationType::Rectangle, 10., 20., 30., 40.)];
         remap_annotations(&mut list, &Affine::translate(100., 50.));
@@ -680,9 +760,15 @@ mod tests {
         ];
         remap_annotations(&mut list, &turn);
         let rect = &list[0];
-        assert_eq!((rect.x, rect.y, rect.width, rect.height), (35., 10., 10., 20.));
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (35., 10., 10., 20.)
+        );
         let arrow = &list[1];
-        assert_eq!((arrow.x, arrow.y, arrow.width, arrow.height), (50., 0., 0., 10.));
+        assert_eq!(
+            (arrow.x, arrow.y, arrow.width, arrow.height),
+            (50., 0., 0., 10.)
+        );
     }
 
     #[test]

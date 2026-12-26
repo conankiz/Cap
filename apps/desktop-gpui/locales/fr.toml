@@ -5671,6 +5671,12 @@ double = "Double"
 fancy = "Effilée"
 standard = "Standard"
 
+[screenshot_tools.callout]
+cloud = "Bulle de pensée"
+ellipse = "Ellipse"
+rounded = "Arrondie"
+square = "Carrée"
+
 [screenshot_tools.color]
 add_to_my_colors = "Enregistrer la couleur"
 black = "Noir"
@@ -5692,14 +5698,18 @@ yellow = "Jaune"
 
 [screenshot_tools.control]
 arrow_style = "Style de flèche"
+callout_style = "Style de bulle"
 counter_style = "Style du compteur"
 dim = "Assombrir"
+filled = "Remplie"
 intensity = "Intensité"
 lock_canvas = "Verrouiller le canevas"
 more_colors = "Plus de couleurs"
 none = "Choisissez un outil ou sélectionnez une forme pour modifier son apparence."
+outline = "Contour"
 points = "{size} pt"
 redact_style = "Style de masquage"
+shape_form = "Forme"
 size_label = "Taille"
 spotlight_shape = "Forme du projecteur"
 text_style = "Style de texte"
@@ -5711,6 +5721,7 @@ starting_number = "Commencer à"
 
 [screenshot_tools.keys]
 arrow = "Outil Flèche"
+callout = "Outil Bulle"
 counter = "Outil Compteur"
 decrease_size = "Réduire la taille de l'outil"
 description = "Touches de l'éditeur de captures. Cliquez sur une touche pour la modifier."
@@ -5720,6 +5731,7 @@ filled_rectangle = "Outil Rectangle plein"
 highlighter = "Outil Surligneur"
 increase_size = "Augmenter la taille de l'outil"
 line = "Outil Ligne"
+more_shapes = "Outil Autres formes"
 move_tool = "Outil Déplacer"
 rectangle = "Outil Rectangle"
 redact = "Outil Masquer"
@@ -5743,6 +5755,16 @@ show_color_names = "Afficher le nom des couleurs"
 smooth_drawing = "Dessin lissé"
 tools = "Outils"
 
+[screenshot_tools.shape]
+check = "Coche"
+cross = "Croix"
+diamond = "Losange"
+heart = "Cœur"
+hexagon = "Hexagone"
+pentagon = "Pentagone"
+star = "Étoile"
+triangle = "Triangle"
+
 [screenshot_tools.spotlight]
 ellipse = "Ellipse"
 rectangle = "Rectangle"
@@ -5760,19 +5782,20 @@ standard = "Standard"
 
 [screenshot_tools.tool]
 arrow = "Flèche"
+callout = "Bulle"
 counter = "Compteur"
 draw = "Dessin"
 ellipse = "Ellipse"
 filled_rectangle = "Rectangle plein"
 highlighter = "Surligneur"
 line = "Ligne"
+more_shapes = "Autres formes"
 move_tool = "Déplacer"
 rectangle = "Rectangle"
 redact = "Masquer"
 spotlight = "Projecteur"
 text_tool = "Texte"
 with_key = "{action} ({key})"
-
 
 [screenshot_canvas.add]
 choose_file = "Depuis un fichier…"

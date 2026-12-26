@@ -1,12 +1,12 @@
-
 use std::hash::{Hash, Hasher};
 
-use cap_project::{Annotation, AnnotationType};
+use cap_project::{Annotation, AnnotationKind, AnnotationType};
 use gpui::{Context, Window};
 
 use super::model::{Affine, IRect};
 use crate::screenshot_annotations as annotations;
 use crate::screenshot_editor::ScreenshotEditorWindow;
+use crate::screenshot_tools as tools;
 
 /// A cheap fingerprint of the annotation list, so the check runs once per
 /// change rather than every frame.
@@ -14,8 +14,17 @@ pub fn signature(list: &[Annotation]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     list.len().hash(&mut hasher);
     for annotation in list {
-        for value in [annotation.x, annotation.y, annotation.width, annotation.height] {
+        for value in [
+            annotation.x,
+            annotation.y,
+            annotation.width,
+            annotation.height,
+        ] {
             value.to_bits().hash(&mut hasher);
+        }
+        if let Some([x, y]) = annotation.style.as_ref().and_then(|style| style.tail) {
+            x.to_bits().hash(&mut hasher);
+            y.to_bits().hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -33,6 +42,12 @@ pub fn annotations_bounds(list: &[Annotation]) -> Option<(f64, f64, f64, f64)> {
         let y0 = annotation.y.min(annotation.y + annotation.height) - pad;
         let x1 = annotation.x.max(annotation.x + annotation.width) + pad;
         let y1 = annotation.y.max(annotation.y + annotation.height) + pad;
+        let (x0, y0, x1, y1) = if tools::is_kind(annotation, AnnotationKind::Callout) {
+            let (x, y) = tools::tail_tip(annotation);
+            (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+        } else {
+            (x0, y0, x1, y1)
+        };
         bounds = Some(match bounds {
             None => (x0, y0, x1, y1),
             Some((a, b, c, d)) => (a.min(x0), b.min(y0), c.max(x1), d.max(y1)),
@@ -41,7 +56,10 @@ pub fn annotations_bounds(list: &[Annotation]) -> Option<(f64, f64, f64, f64)> {
     bounds
 }
 
-pub fn overflow(content: (f64, f64, f64, f64), bounds: (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+pub fn overflow(
+    content: (f64, f64, f64, f64),
+    bounds: (f64, f64, f64, f64),
+) -> (f64, f64, f64, f64) {
     (
         (content.0 - bounds.0).max(0.),
         (content.1 - bounds.1).max(0.),
@@ -110,7 +128,12 @@ impl ScreenshotEditorWindow {
         // image, which a canvas past the texture limit shows scaled down.
         let scale = crop_width / rect.width.max(1.) / canvas_scale(&info.transform);
         let to_source = |value: f64| (value * scale).ceil() as u32;
-        let by = (to_source(over.0), to_source(over.1), to_source(over.2), to_source(over.3));
+        let by = (
+            to_source(over.0),
+            to_source(over.1),
+            to_source(over.2),
+            to_source(over.3),
+        );
 
         let oriented = super::model::turned_size(
             {
@@ -141,7 +164,8 @@ impl ScreenshotEditorWindow {
             })
             .unwrap_or_else(|| IRect::of_size(oriented));
         let next_crop = grown(base, by);
-        if next_crop.width > super::model::MAX_CANVAS || next_crop.height > super::model::MAX_CANVAS {
+        if next_crop.width > super::model::MAX_CANVAS || next_crop.height > super::model::MAX_CANVAS
+        {
             return;
         }
         let mut next = info.edit.clone();
@@ -182,7 +206,10 @@ mod tests {
         assert_eq!(bounds, (78., 8., 122., 32.));
         let over = overflow((0., 0., 100., 50.), bounds);
         assert_eq!(over, (0., 0., 22., 0.));
-        assert_eq!(grown(IRect::of_size((100, 50)), (0, 0, 22, 0)), IRect::new(0, 0, 122, 50));
+        assert_eq!(
+            grown(IRect::of_size((100, 50)), (0, 0, 22, 0)),
+            IRect::new(0, 0, 122, 50)
+        );
     }
 
     #[test]

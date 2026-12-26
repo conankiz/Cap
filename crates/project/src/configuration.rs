@@ -3644,6 +3644,31 @@ pub enum AnnotationKind {
     Highlighter,
     Spotlight,
     Counter,
+    Callout,
+    Shape,
+}
+
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CalloutStyle {
+    Rounded,
+    Square,
+    Ellipse,
+    Cloud,
+}
+
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ShapeForm {
+    RoundedRectangle,
+    Triangle,
+    Diamond,
+    Pentagon,
+    Hexagon,
+    Star,
+    Heart,
+    Check,
+    Cross,
 }
 
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -3750,6 +3775,38 @@ pub struct AnnotationStyle {
         deserialize_with = "lenient_option"
     )]
     pub shadow: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_option"
+    )]
+    pub callout_style: Option<CalloutStyle>,
+    /// A callout's tail tip, measured from the box's centre in box widths and
+    /// heights, so it scales and moves with the box.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_option"
+    )]
+    pub tail: Option<[f64; 2]>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_option"
+    )]
+    pub font_size: Option<f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_option"
+    )]
+    pub shape_form: Option<ShapeForm>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_option"
+    )]
+    pub filled: Option<bool>,
 }
 
 fn lenient_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>

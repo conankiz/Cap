@@ -162,7 +162,10 @@ pub(crate) fn load_canvas_source(
 
     let image = image::open(&image_path).map_err(tr::screenshot_editor::error::open_image)?;
     if image.width() > MAX_DIMENSION || image.height() > MAX_DIMENSION {
-        return Err(tr::screenshot_editor::error::too_large(image.width(), image.height()));
+        return Err(tr::screenshot_editor::error::too_large(
+            image.width(),
+            image.height(),
+        ));
     }
 
     let meta =
@@ -186,8 +189,8 @@ pub(crate) fn load_canvas_source(
     let loaded = ProjectConfiguration::load(bundle);
     if let Some(before) = before {
         let project = loaded.as_ref().map_err(|error| error.to_string())?;
-        let current = std::fs::read(bundle.join("project-config.json"))
-            .map_err(|error| error.to_string())?;
+        let current =
+            std::fs::read(bundle.join("project-config.json")).map_err(|error| error.to_string())?;
         if current != before {
             // Loading legacy settings can rewrite the project before the canvas opens.
             let migrated = project.to_file_json().map_err(|error| error.to_string())?;
@@ -676,7 +679,9 @@ impl PendingConfigSave {
             None => return ProjectState::Current,
         };
         match std::fs::read(path.join("project-config.json")) {
-            Ok(bytes) if expected == Some(crate::screenshot_canvas::output::digest(&bytes).as_str()) => {
+            Ok(bytes)
+                if expected == Some(crate::screenshot_canvas::output::digest(&bytes).as_str()) =>
+            {
                 ProjectState::Current
             }
             Ok(_) => ProjectState::Replaced,
@@ -2373,7 +2378,12 @@ impl ScreenshotEditorWindow {
     /// `zoomAtPoint` (`Preview.tsx:221-264`), with `bounds.x`/`bounds.y` zero
     /// because the preview's content bounds are always the whole frame here.
     /// `pointer` is relative to the viewport's top-left.
-    pub(crate) fn zoom_at_point(&mut self, pointer: (f32, f32), new_zoom: f32, cx: &mut Context<Self>) {
+    pub(crate) fn zoom_at_point(
+        &mut self,
+        pointer: (f32, f32),
+        new_zoom: f32,
+        cx: &mut Context<Self>,
+    ) {
         let Some(geometry) = self.preview_geometry() else {
             self.zoom = new_zoom;
             cx.notify();
@@ -2601,7 +2611,9 @@ impl ScreenshotEditorWindow {
                                     out
                                 };
                                 image::RgbaImage::from_raw(out.width, out.height, out.rgba)
-                                    .ok_or_else(|| "The rendered screenshot has the wrong size".to_string())
+                                    .ok_or_else(|| {
+                                        "The rendered screenshot has the wrong size".to_string()
+                                    })
                             })
                             .await
                     }
@@ -2634,7 +2646,9 @@ impl ScreenshotEditorWindow {
                             this.canvas.output.copy_succeeded = true;
                             this.toast_success(tr::screenshot_editor::toast::copied(), window, cx)
                         }
-                        Ok(true) => this.toast_success(tr::screenshot_editor::toast::saved(), window, cx),
+                        Ok(true) => {
+                            this.toast_success(tr::screenshot_editor::toast::saved(), window, cx)
+                        }
                         Ok(false) => {}
                         Err(error) => {
                             tracing::error!(for_clipboard, "screenshot output failed: {error}");
@@ -2667,10 +2681,12 @@ impl ScreenshotEditorWindow {
             };
 
             match (result, destination) {
-                (Ok(bytes), ExportDestination::Harness(dest)) => match std::fs::write(&dest, &bytes) {
-                    Ok(()) => tracing::info!(path = %dest.display(), "harness export written"),
-                    Err(error) => tracing::error!("harness export failed: {error}"),
-                },
+                (Ok(bytes), ExportDestination::Harness(dest)) => {
+                    match std::fs::write(&dest, &bytes) {
+                        Ok(()) => tracing::info!(path = %dest.display(), "harness export written"),
+                        Err(error) => tracing::error!("harness export failed: {error}"),
+                    }
+                }
                 (Ok(_), _) => {}
                 (Err(error), _) => {
                     tracing::error!("screenshot export failed: {error}");
@@ -2968,7 +2984,12 @@ impl ScreenshotEditorWindow {
         self.menu = None;
     }
 
-    pub(crate) fn toggle_popover(&mut self, popover: Popover, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_popover(
+        &mut self,
+        popover: Popover,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.active_popover = if self.active_popover == Some(popover) {
             None
         } else {
@@ -3215,7 +3236,8 @@ impl ScreenshotEditorWindow {
             .when(cfg!(target_os = "windows"), |row| row.occlude())
             // Above the title bar's drag layer, so the tools take clicks.
             .child(crate::screenshot_canvas::anchored(
-                self.canvas.anchor(crate::screenshot_canvas::CanvasAnchor::Tools),
+                self.canvas
+                    .anchor(crate::screenshot_canvas::CanvasAnchor::Tools),
                 tools.flex_shrink_0().occlude(),
             ));
 
@@ -4447,6 +4469,14 @@ impl ScreenshotEditorWindow {
                             this.preview_mouse_down(event, window, cx);
                         }),
                     )
+                    // The drag layer appears on the next draw, so a click
+                    // released before then ends here.
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                            this.preview_mouse_up(window, cx);
+                        }),
+                    )
                     .on_scroll_wheel(cx.listener(
                         |this, event: &gpui::ScrollWheelEvent, window, cx| {
                             this.preview_wheel(event, window, cx);
@@ -4852,77 +4882,87 @@ impl Render for ScreenshotEditorWindow {
                 }
             },
         ))
-        .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
-            this.add_dropped_files(paths.paths(), window, cx);
-        }))
+        .on_drop(
+            cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                this.add_dropped_files(paths.paths(), window, cx);
+            }),
+        )
         .child(if crop_mode {
             self.render_crop_toolbar(window, cx)
         } else {
             self.render_header(window, cx).into_any_element()
         })
         // The crop toolbar replaces the header and its properties row.
-        .children((!crop_mode).then(|| self.render_properties_row(cx)).flatten())
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_hidden()
-                    .when(self.canvas.background_open && !crop_mode, |this| {
-                        this.child(self.render_background_panel(cx))
-                    })
-                    .when(!self.canvas.background_open && !crop_mode, |this| {
-                        this.children(self.render_closing_panel(cx))
-                    })
-                    .when(self.layers_panel_open && !crop_mode, |this| {
-                        this.child(self.render_layers_panel(cx))
-                    })
-                    .child(if crop_mode {
-                        self.render_crop_canvas(cx)
-                    } else {
-                        self.render_preview(cx).into_any_element()
-                    })
-                    .children(self.render_notice(cx)),
-            )
-            .children((!crop_mode).then(|| self.render_annotation_config_bar(cx)).flatten())
-            .child(self.render_bottom_bar(window, cx))
-            .children(self.render_annotation_overlays(window, cx))
-            .children(self.render_popover(window, cx))
-            .children(self.render_color_picker(cx))
-            .children(self.render_menu(cx))
-            .children(self.render_canvas_overlays(cx))
-            .children(self.render_canvas_menu(cx))
-            // The crop dialog is a modal over everything except the toasts
-            // (`solid-toast` floats over Kobalte's dialog too).
-            .children(self.render_crop_dialog_overlay(cx))
-            .children(self.render_crop_dialog_drag_layer(cx))
-            .children(self.render_toasts())
-            .when_some(self.active_slider, |root, slider| {
-                root.child(ui::Slider::drag_layer(
-                    "screenshot-slider-drag",
-                    cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                        this.apply_slider(slider, event.position, window, cx);
-                    }),
-                    cx.listener(|this, _: &MouseUpEvent, _window, cx| {
-                        this.end_slider(cx);
-                    }),
-                ))
-            })
-            .when_some(self.panning.map(|drag| drag.button), |root, button| {
-                root.child(ui::Slider::drag_layer_for(
-                    "screenshot-pan-drag",
-                    button,
-                    cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                        this.preview_mouse_move(event, window, cx);
-                    }),
-                    cx.listener(|this, _: &MouseUpEvent, window, cx| {
-                        this.preview_mouse_up(window, cx);
-                    }),
-                ))
-            })
+        .children(
+            (!crop_mode)
+                .then(|| self.render_properties_row(cx))
+                .flatten(),
+        )
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_hidden()
+                .when(self.canvas.background_open && !crop_mode, |this| {
+                    this.child(self.render_background_panel(cx))
+                })
+                .when(!self.canvas.background_open && !crop_mode, |this| {
+                    this.children(self.render_closing_panel(cx))
+                })
+                .when(self.layers_panel_open && !crop_mode, |this| {
+                    this.child(self.render_layers_panel(cx))
+                })
+                .child(if crop_mode {
+                    self.render_crop_canvas(cx)
+                } else {
+                    self.render_preview(cx).into_any_element()
+                })
+                .children(self.render_notice(cx)),
+        )
+        .children(
+            (!crop_mode)
+                .then(|| self.render_annotation_config_bar(cx))
+                .flatten(),
+        )
+        .child(self.render_bottom_bar(window, cx))
+        .children(self.render_annotation_overlays(window, cx))
+        .children(self.render_popover(window, cx))
+        .children(self.render_color_picker(cx))
+        .children(self.render_menu(cx))
+        .children(self.render_canvas_overlays(cx))
+        .children(self.render_canvas_menu(cx))
+        // The crop dialog is a modal over everything except the toasts
+        // (`solid-toast` floats over Kobalte's dialog too).
+        .children(self.render_crop_dialog_overlay(cx))
+        .children(self.render_crop_dialog_drag_layer(cx))
+        .children(self.render_toasts())
+        .when_some(self.active_slider, |root, slider| {
+            root.child(ui::Slider::drag_layer(
+                "screenshot-slider-drag",
+                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    this.apply_slider(slider, event.position, window, cx);
+                }),
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    this.end_slider(cx);
+                }),
+            ))
+        })
+        .when_some(self.panning.map(|drag| drag.button), |root, button| {
+            root.child(ui::Slider::drag_layer_for(
+                "screenshot-pan-drag",
+                button,
+                cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                    this.preview_mouse_move(event, window, cx);
+                }),
+                cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                    this.preview_mouse_up(window, cx);
+                }),
+            ))
+        })
     }
 }
 
@@ -4959,7 +4999,6 @@ fn kbd_tooltip(
         .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
         .tooltip(move |_window, cx| ui::Tooltip::new(&theme, label).keys(keys).view(cx))
 }
-
 
 /// The transparent swatch's mini checkerboard -- four 16px quarters, which is
 /// what the CSS pattern reduces to at `size-8`.
@@ -5285,8 +5324,14 @@ fn renders_as_source(config: &ProjectConfiguration) -> bool {
         && background.inset == 0
         && background.crop.is_none()
         && background.shadow == 0.
-        && !background.border.as_ref().is_some_and(|border| border.enabled)
-        && !background.frame.as_ref().is_some_and(|frame| frame.is_active())
+        && !background
+            .border
+            .as_ref()
+            .is_some_and(|border| border.enabled)
+        && !background
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.is_active())
         && !background.notch.as_ref().is_some_and(|notch| notch.enabled)
 }
 
@@ -5300,7 +5345,11 @@ pub(crate) async fn run_renderer(
 ) {
     let Ok((generation, project, has_frame)) = handle.update(cx, |view, _window, _cx| {
         view.canvas.renderer_generation += 1;
-        (view.canvas.renderer_generation, view.project.clone(), view.frame.is_some())
+        (
+            view.canvas.renderer_generation,
+            view.project.clone(),
+            view.frame.is_some(),
+        )
     }) else {
         return;
     };
@@ -6507,11 +6556,18 @@ mod tests {
                     inside += 1;
                     changed += usize::from(pixel(&done, x, y) != pixel(&unmasked, x, y));
                 } else {
-                    assert_eq!(pixel(&done, x, y), pixel(&unmasked, x, y), "outside the mask at {x},{y}");
+                    assert_eq!(
+                        pixel(&done, x, y),
+                        pixel(&unmasked, x, y),
+                        "outside the mask at {x},{y}"
+                    );
                 }
             }
         }
-        assert!(changed * 2 > inside, "Done writes the redaction: {changed} of {inside} pixels changed");
+        assert!(
+            changed * 2 > inside,
+            "Done writes the redaction: {changed} of {inside} pixels changed"
+        );
     }
 
     /// A layout edit made before the renderer's first frame arrives moves the
@@ -6587,17 +6643,32 @@ mod tests {
                 .iter()
                 .all(|(x, y)| (x - y).abs() < 1.1)
         };
-        assert!(close(edited, before), "the edit moves the mask with the capture: {edited:?} vs {before:?}");
+        assert!(
+            close(edited, before),
+            "the edit moves the mask with the capture: {edited:?} vs {before:?}"
+        );
 
         let shown = editor.update_in(cx, |editor, window, cx| {
-            let (frame, _) = crate::screenshot_canvas::apply::frame_layout((200, 100), &editor.project);
+            let (frame, _) =
+                crate::screenshot_canvas::apply::frame_layout((200, 100), &editor.project);
             let image = image::RgbaImage::new(frame.0 as u32, frame.1 as u32);
-            let image = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(image)]));
+            let image = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
+                image
+            )]));
             let revision = editor.revision;
-            editor.frame_arrived(image, (frame.0 as u32, frame.1 as u32), revision, window, cx);
+            editor.frame_arrived(
+                image,
+                (frame.0 as u32, frame.1 as u32),
+                revision,
+                window,
+                cx,
+            );
             on_capture(&editor.project)
         });
-        assert!(close(shown, before), "the first frame moves nothing: {shown:?} vs {before:?}");
+        assert!(
+            close(shown, before),
+            "the first frame moves nothing: {shown:?} vs {before:?}"
+        );
     }
 
     mod open_focus {
