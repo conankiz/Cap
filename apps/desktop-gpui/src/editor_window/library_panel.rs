@@ -636,6 +636,7 @@ impl EditorWindow {
         ] {
             *count = (*count).min(used.max(before));
         }
+        self.rebuild_timeline();
         self.set_panel_tab(PanelTab::Library, window, cx);
         cx.notify();
     }
