@@ -126,6 +126,7 @@ pub fn set_cuts(config: &mut ProjectConfiguration, cuts: &[(f64, f64, f64)]) {
             hide_cursor: None,
             voice_eq: None,
             volume: None,
+            speed_curve: None,
         })
         .collect();
 }
@@ -145,6 +146,7 @@ pub fn set_clip_cuts(config: &mut ProjectConfiguration, cuts: &[(u32, f64, f64, 
             hide_cursor: None,
             voice_eq: None,
             volume: None,
+            speed_curve: None,
         })
         .collect();
 }

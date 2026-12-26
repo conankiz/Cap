@@ -178,7 +178,7 @@ impl EditorWindow {
         let Some(timeline) = self.project.timeline.as_ref() else {
             return;
         };
-        let width = f32::from(window.viewport_size().width);
+        let width = self.timeline_width(window);
         let time = self.clip_pointer_time(x, width);
         let from = drag.index;
         let was_reordering = matches!(body.intent, Intent::Reorder { .. } | Intent::Outside);

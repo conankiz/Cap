@@ -172,7 +172,7 @@ pub fn plan_pause_cuts(
     let slowest = edl
         .mappings
         .iter()
-        .map(|mapping| mapping.timescale)
+        .map(|mapping| mapping.pace.slowest())
         .fold(f64::INFINITY, f64::min);
     let to_source = |output: f64| edl.output_to_source(output);
     let mut pauses = Vec::new();
@@ -285,8 +285,8 @@ pub fn apply_source_cuts(
             if end > start {
                 pieces.push((
                     mapping.segment,
-                    (start - mapping.source_start) / mapping.timescale,
-                    (end - mapping.source_start) / mapping.timescale,
+                    mapping.pace.time_to(start - mapping.source_start),
+                    mapping.pace.time_to(end - mapping.source_start),
                 ));
             }
         }
@@ -334,12 +334,10 @@ pub fn restore_hole(
     let mappings = build_mappings(&next, recording_durations);
     let left = mappings
         .iter()
-        .find(|mapping| (mapping.source_end - hole.start).abs() < TOUCH_EPSILON)
-        .copied();
+        .find(|mapping| (mapping.source_end - hole.start).abs() < TOUCH_EPSILON);
     let right = mappings
         .iter()
-        .find(|mapping| (mapping.source_start - hole.end).abs() < TOUCH_EPSILON)
-        .copied();
+        .find(|mapping| (mapping.source_start - hole.end).abs() < TOUCH_EPSILON);
     match (left, right) {
         (Some(left), Some(right)) if right.segment != left.segment + 1 => {
             return Err(RestoreBlocker::NotAdjacent);
@@ -366,8 +364,10 @@ pub fn restore_hole(
         if grow > 0.0 {
             let holds = next.hold_windows();
             let boundary = editor_edits::effective_to_output(&holds, left.effective_end());
-            next.segments[left.segment].end = target - clip_start;
-            editor_edits::ripple_insert_output_tracks(&mut next, boundary, grow / left.timescale);
+            let segment = &mut next.segments[left.segment];
+            segment.end = target - clip_start;
+            let added = grow / segment.timescale;
+            editor_edits::ripple_insert_output_tracks(&mut next, boundary, added);
             restored_to = target;
         }
     }
@@ -381,8 +381,10 @@ pub fn restore_hole(
                 .map_or(right.effective_start, |mapping| mapping.effective_start);
             let holds = next.hold_windows();
             let boundary = editor_edits::effective_to_output(&holds, effective_start);
-            next.segments[right.segment].start = target - clip_start;
-            editor_edits::ripple_insert_output_tracks(&mut next, boundary, grow / right.timescale);
+            let segment = &mut next.segments[right.segment];
+            segment.start = target - clip_start;
+            let added = grow / segment.timescale;
+            editor_edits::ripple_insert_output_tracks(&mut next, boundary, added);
         }
     }
 
@@ -430,6 +432,12 @@ pub fn restore_hole(
                 start: 0.0,
                 end: duration,
                 name: removed.and(template.name.clone()),
+                timescale: if template.speed_curve.is_some() {
+                    1.0
+                } else {
+                    template.timescale
+                },
+                speed_curve: None,
                 ..template
             },
         );
@@ -459,6 +467,8 @@ pub fn restore_hole(
             a.recording_clip == b.recording_clip
                 && (a.end - b.start).abs() < TOUCH_EPSILON
                 && a.timescale == b.timescale
+                && a.speed_curve.is_none()
+                && b.speed_curve.is_none()
                 && a.volume == b.volume
                 && a.speed_audio_mode == b.speed_audio_mode
                 && a.hide_cursor == b.hide_cursor

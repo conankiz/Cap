@@ -750,6 +750,7 @@ fn project_legacy_keyboard_track(
         let offset = legacy_keyboard_capture_offset(meta, clip.recording_clip);
         let source_start = clip.start + offset;
         let source_end = clip.end + offset;
+        let pace = clip.pace();
         for previous in &timeline.keyboard_segments {
             if previous.id.starts_with("kb-edit-") || is_manual_keyboard_segment(previous) {
                 continue;
@@ -760,7 +761,7 @@ fn project_legacy_keyboard_track(
                 continue;
             }
             let map = |time: f64, end: bool| {
-                to_output(offsets[index] + (time - source_start) / clip.timescale, end)
+                to_output(offsets[index] + pace.time_to(time - source_start), end)
             };
             let mut segment = previous.clone();
             segment.id = format!("kb-edit-legacy-{index}-{}", previous.id);
@@ -841,6 +842,7 @@ fn legacy_keyboard_after_cuts(
             clip.recording_clip != 0
                 || !clip.timescale.is_finite()
                 || (clip.timescale - 1.0).abs() > 1e-6
+                || clip.speed_curve.is_some()
                 || !clip.start.is_finite()
                 || clip.start < 0.0
                 || !clip.end.is_finite()
@@ -956,8 +958,7 @@ pub fn synchronize_legacy_keyboard(
             .iter()
             .map(|(start, end)| (segment.start - start).clamp(0.0, end - start))
             .sum();
-        let source_time =
-            clip.start + (segment.start - held_time - clip_offsets[index]) * clip.timescale;
+        let source_time = clip.source_time_at(segment.start - held_time - clip_offsets[index]);
         let captured = source_time + legacy_keyboard_capture_offset(meta, clip.recording_clip);
         let Some(source) = legacy
             .iter()
@@ -1124,6 +1125,7 @@ pub(crate) fn project_keyboard_events(
             let source_start = clip.start + capture_offset;
             let source_end = clip.end + capture_offset;
             let mut presses = Vec::new();
+            let pace = clip.pace();
             let ordered = prepared[clip.recording_clip as usize]
                 .get_or_insert_with(|| PreparedKeyboardEvents::new(events));
             for (event, held) in ordered.for_clip(source_start, source_end) {
@@ -1131,7 +1133,7 @@ pub(crate) fn project_keyboard_events(
                 let time = if held {
                     edited_start
                 } else {
-                    edited_start + (event.time_ms / 1000.0 - source_start) / clip.timescale
+                    edited_start + pace.time_to(event.time_ms / 1000.0 - source_start)
                 };
                 projected.time_ms = output_time(time, false) * 1000.0;
                 presses.push(projected);

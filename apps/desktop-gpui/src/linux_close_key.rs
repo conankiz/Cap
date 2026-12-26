@@ -12,9 +12,13 @@
 use gpui::{AnyWindowHandle, App, KeystrokeEvent, Window};
 
 use crate::{
-    editor_window::EditorWindow, library_window::LibraryWindow, main_window::MainWindow,
-    mode_select_window::ModeSelectWindow, screenshot_editor::ScreenshotEditorWindow,
-    settings_window::SettingsWindow, teleprompter_window::TeleprompterWindow,
+    editor_window::{EditorWindow, TimelineWindow},
+    library_window::LibraryWindow,
+    main_window::MainWindow,
+    mode_select_window::ModeSelectWindow,
+    screenshot_editor::ScreenshotEditorWindow,
+    settings_window::SettingsWindow,
+    teleprompter_window::TeleprompterWindow,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +30,7 @@ enum Kind {
     Settings,
     ModeSelect,
     Teleprompter,
+    Timeline,
 }
 
 fn is_close_chord(event: &KeystrokeEvent) -> bool {
@@ -54,6 +59,8 @@ fn kind_of(window: &Window) -> Option<Kind> {
         Some(Kind::ModeSelect)
     } else if window.root::<TeleprompterWindow>().flatten().is_some() {
         Some(Kind::Teleprompter)
+    } else if window.root::<TimelineWindow>().flatten().is_some() {
+        Some(Kind::Timeline)
     } else {
         None
     }
@@ -101,6 +108,11 @@ fn close(kind: Kind, handle: AnyWindowHandle, cx: &mut App) {
             handle
                 .update(cx, |_, window, _| window.remove_window())
                 .ok();
+        }
+        Kind::Timeline => {
+            if let Some(handle) = handle.downcast::<TimelineWindow>() {
+                handle.update(cx, |view, _, cx| view.attach(cx)).ok();
+            }
         }
         Kind::Settings => crate::app_windows::close_settings(cx),
         Kind::ModeSelect => {

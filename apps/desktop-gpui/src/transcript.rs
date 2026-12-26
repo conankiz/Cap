@@ -627,6 +627,10 @@ fn timeline_key(
             segment.start.to_bits().hash(&mut hasher);
             segment.end.to_bits().hash(&mut hasher);
             segment.timescale.to_bits().hash(&mut hasher);
+            for point in segment.speed_curve.iter().flatten() {
+                point.position.to_bits().hash(&mut hasher);
+                point.speed.to_bits().hash(&mut hasher);
+            }
         }
         for transition in &timeline.transitions {
             transition.segment_index.hash(&mut hasher);

@@ -2163,6 +2163,7 @@ impl PreparedMp4Import {
             hide_cursor: None,
             voice_eq: None,
             volume: None,
+            speed_curve: None,
         });
         let last = timeline.segments.len() - 1;
         if let Some((before, start)) = insert.filter(|(before, _)| *before < last)
@@ -2725,6 +2726,7 @@ fn full_timeline_for_segments(
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             })
         })
         .collect()
@@ -3358,6 +3360,7 @@ fn full_timeline_for_source_segments(
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             })
         })
         .collect()
@@ -3538,6 +3541,7 @@ fn source_timeline_segments_for_import(
             hide_cursor: segment.hide_cursor,
             voice_eq: segment.voice_eq,
             volume: segment.volume,
+            speed_curve: segment.speed_curve,
         });
     }
 
@@ -3870,6 +3874,7 @@ pub(crate) fn append_cap_project_to_editor(
                 hide_cursor: source_segment.hide_cursor,
                 voice_eq: source_segment.voice_eq,
                 volume: source_segment.volume,
+                speed_curve: source_segment.speed_curve,
             });
         }
     }
@@ -4628,6 +4633,7 @@ mod tests {
             hide_cursor: None,
             voice_eq: None,
             volume: None,
+            speed_curve: None,
         }
     }
 

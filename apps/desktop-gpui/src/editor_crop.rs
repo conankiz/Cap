@@ -1722,6 +1722,9 @@ impl EditorWindow {
                 }
             }
         }
+        if let Some(timeline) = config.timeline.as_mut() {
+            timeline.apply_speed_curves();
+        }
         instance.project_config.0.send(config).ok();
         crate::editor_window::request_frame(
             instance,

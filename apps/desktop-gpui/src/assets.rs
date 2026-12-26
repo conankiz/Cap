@@ -161,6 +161,7 @@ const ICONS: &[(&str, &[u8])] = assets!("icons":
     "pipette.svg",
     "smile.svg",
     "droplet.svg",
+    "ease-curve.svg",
     "square-rounded.svg",
     "line-weight.svg",
     "arrow-fancy.svg",

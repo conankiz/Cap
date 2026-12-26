@@ -89,7 +89,7 @@ fn indexed_lookup_matches_reverse_scan_at_shared_edges_and_gaps() {
             source_start: index as f64 * 10.0,
             source_end: index as f64 * 10.0 + end - start,
             edited_start: start,
-            timescale: 1.0,
+            pace: crate::ClipPace::constant(1.0),
         })
         .collect();
     let mut times = vec![f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.0, 0.0, 4.5];
@@ -101,9 +101,12 @@ fn indexed_lookup_matches_reverse_scan_at_shared_edges_and_gaps() {
     for time in times {
         let expected = mappings.iter().rev().find_map(|mapping| {
             let end = mapping.edited_start
-                + (mapping.source_end - mapping.source_start) / mapping.timescale;
+                + mapping
+                    .pace
+                    .time_to(mapping.source_end - mapping.source_start);
             (time >= mapping.edited_start && time <= end).then_some(
-                (mapping.source_start + (time - mapping.edited_start) * mapping.timescale) as f32,
+                (mapping.source_start + mapping.pace.footage_after(time - mapping.edited_start))
+                    as f32,
             )
         });
         assert_eq!(
@@ -221,9 +224,12 @@ fn baseline_synchronize(project: &mut ProjectConfiguration, recording_durations:
                     .sum::<f64>();
             mappings.iter().rev().find_map(|mapping| {
                 let end = mapping.edited_start
-                    + (mapping.source_end - mapping.source_start) / mapping.timescale;
+                    + mapping
+                        .pace
+                        .time_to(mapping.source_end - mapping.source_start);
                 (effective >= mapping.edited_start && effective <= end).then_some({
-                    (mapping.source_start + (effective - mapping.edited_start) * mapping.timescale)
+                    (mapping.source_start
+                        + mapping.pace.footage_after(effective - mapping.edited_start))
                         as f32
                 })
             })

@@ -3,6 +3,7 @@ use crate::editor_edits::{OutputRangeCut, RangeCut, TrimSide};
 
 pub(super) const RANGE_DRAG_PX: f32 = 3.;
 const TIMELINE_MENU_WIDTH: f32 = CLIP_MENU_WIDTH;
+const TIMELINE_MENU_HEIGHT_ESTIMATE: f32 = 330.;
 
 #[derive(Default)]
 pub(super) struct RangeState {
@@ -250,7 +251,7 @@ impl EditorWindow {
         let had_group = !self.range.group.is_empty();
         if effects_only {
             self.range.clear();
-            let secs_per_pixel = self.secs_per_pixel(window.viewport_size().width.into());
+            let secs_per_pixel = self.secs_per_pixel(self.timeline_width(window));
             let group = rows
                 .map(|rows| Self::segments_in(&self.timeline, &rows, start, end, secs_per_pixel))
                 .unwrap_or_default();
@@ -827,7 +828,13 @@ impl EditorWindow {
         self.text_menu = None;
         self.add_track = None;
         self.range.menu = Some(TimelineMenu {
-            placement: clip_menu_placement(0, origin, window.viewport_size(), TIMELINE_MENU_WIDTH),
+            placement: clip_menu_placement(
+                0,
+                origin,
+                window.viewport_size(),
+                TIMELINE_MENU_WIDTH,
+                TIMELINE_MENU_HEIGHT_ESTIMATE,
+            ),
         });
         cx.notify();
     }
@@ -893,6 +900,8 @@ impl EditorWindow {
             .absolute()
             .left(menu.placement.left)
             .w(px(TIMELINE_MENU_WIDTH))
+            .max_h(menu.placement.max_height)
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(2.))

@@ -84,7 +84,7 @@ struct ClipSpan {
     recording_clip: u32,
     start: f64,
     end: f64,
-    timescale: f64,
+    pace: crate::ClipPace,
     offset: f64,
 }
 
@@ -100,7 +100,7 @@ impl TimelineConfiguration {
                 recording_clip: segment.recording_clip,
                 start: segment.start,
                 end: segment.end,
-                timescale: segment.timescale,
+                pace: segment.pace(),
                 offset,
             });
             offset += segment.duration();
@@ -179,7 +179,7 @@ fn output_time_in(
                 .filter(playable)
                 .find(|span| (source_time - span.end).abs() <= CLIP_END_TOLERANCE)
         })?;
-    let gapless = span.offset + (source_time.min(span.end) - span.start) / span.timescale;
+    let gapless = span.offset + span.pace.time_to(source_time.min(span.end) - span.start);
     Some(effective_to_output(holds, gapless.max(0.0)))
 }
 

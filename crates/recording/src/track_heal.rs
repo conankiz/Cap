@@ -1226,6 +1226,7 @@ mod tests {
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             }],
             transitions: Vec::new(),
             zoom_segments: vec![ZoomSegment {
@@ -1291,6 +1292,7 @@ mod tests {
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             }],
             transitions: Vec::new(),
             zoom_segments: vec![],
@@ -1371,6 +1373,7 @@ mod tests {
                     hide_cursor: None,
                     voice_eq: None,
                     volume: None,
+                    speed_curve: None,
                 },
                 TimelineSegment {
                     recording_clip: 1,
@@ -1382,6 +1385,7 @@ mod tests {
                     hide_cursor: None,
                     voice_eq: None,
                     volume: None,
+                    speed_curve: None,
                 },
             ],
             transitions: Vec::new(),

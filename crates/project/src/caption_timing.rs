@@ -1,6 +1,7 @@
 use crate::caption_words::{MAX_CAPTION_WORD_DURATION, caption_text_from_words};
 use crate::{
-    CaptionSegment, CaptionTrackSegment, CaptionWord, ProjectConfiguration, TimelineConfiguration,
+    CaptionSegment, CaptionTrackSegment, CaptionWord, ClipPace, ProjectConfiguration,
+    TimelineConfiguration,
 };
 use either::Either;
 use std::collections::HashMap;
@@ -72,12 +73,20 @@ struct SourceToEditedMapping {
     source_start: f64,
     source_end: f64,
     edited_start: f64,
-    timescale: f64,
+    pace: ClipPace,
 }
 
 impl SourceToEditedMapping {
     fn edited_end(&self) -> f64 {
-        self.edited_start + (self.source_end - self.source_start) / self.timescale
+        self.edited_at(self.source_end)
+    }
+
+    fn edited_at(&self, source: f64) -> f64 {
+        self.edited_start + self.pace.time_to(source - self.source_start)
+    }
+
+    fn source_at(&self, edited: f64) -> f64 {
+        self.source_start + self.pace.footage_after(edited - self.edited_start)
     }
 }
 
@@ -86,7 +95,7 @@ fn source_time_at(mappings: &[SourceToEditedMapping], effective: f64) -> Option<
     let mapping = mappings
         .get(end.checked_sub(1)?)
         .filter(|mapping| effective <= mapping.edited_end())?;
-    Some((mapping.source_start + (effective - mapping.edited_start) * mapping.timescale) as f32)
+    Some(mapping.source_at(effective) as f32)
 }
 
 fn build_source_to_edited_mappings(
@@ -115,7 +124,7 @@ fn build_source_to_edited_mappings(
                 source_start: recording_offset + segment.start,
                 source_end: recording_offset + segment.end,
                 edited_start,
-                timescale: segment.timescale,
+                pace: segment.pace(),
             }
         })
         .collect()
@@ -213,8 +222,8 @@ fn map_time_range_within_mapping(
         return None;
     }
     Some((
-        mapping.edited_start + (overlap_start - mapping.source_start) / mapping.timescale,
-        mapping.edited_start + (overlap_end - mapping.source_start) / mapping.timescale,
+        mapping.edited_at(overlap_start),
+        mapping.edited_at(overlap_end),
     ))
 }
 
@@ -566,12 +575,8 @@ pub fn synchronize_captions(project: &mut ProjectConfiguration, recording_durati
                 return source_time_at(&mappings, effective);
             }
             mappings.iter().rev().find_map(|mapping| {
-                let end = mapping.edited_start
-                    + (mapping.source_end - mapping.source_start) / mapping.timescale;
-                (effective >= mapping.edited_start && effective <= end).then_some({
-                    (mapping.source_start + (effective - mapping.edited_start) * mapping.timescale)
-                        as f32
-                })
+                (effective >= mapping.edited_start && effective <= mapping.edited_end())
+                    .then(|| mapping.source_at(effective) as f32)
             })
         };
         captions.segments = captions

@@ -153,7 +153,7 @@ pub(crate) fn dragged_panel_width(start_width: f32, start_x: f32, x: f32) -> f32
 /// body starts at the same line.
 pub(crate) fn panel_header(
     theme: &Theme,
-    title: &'static str,
+    title: impl Into<SharedString>,
     count: Option<SharedString>,
     actions: impl IntoElement,
 ) -> Div {
@@ -179,11 +179,12 @@ pub(crate) fn panel_header(
                 .min_w_0()
                 .child(
                     div()
-                        .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(Hsla::from(editor.text_2))
-                        .child(title),
+                        .child(title.into()),
                 )
                 .children(count.map(|count| {
                     div()

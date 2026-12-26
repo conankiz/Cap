@@ -19,6 +19,7 @@ pub(super) enum LibraryDialog {
     Create,
     Rename { index: usize },
     Delete { index: usize },
+    RenameLibrary,
 }
 
 /// A library item placed on the timeline to be changed. It lasts while the
@@ -37,6 +38,7 @@ struct Editing {
 pub(super) struct LibraryState {
     pub(super) open: bool,
     items: Vec<LibraryItem>,
+    name: Option<String>,
     selected: Option<String>,
     editing: Option<Editing>,
     /// What the name dialog is about to keep.
@@ -135,7 +137,9 @@ impl EditorWindow {
 
     pub(crate) fn open_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.library.open = true;
-        self.library.items = MyLibrary::open().items();
+        let library = MyLibrary::open();
+        self.library.items = library.items();
+        self.library.name = library.name();
         if self.library.search.is_none() {
             let input = cx.new(|cx| {
                 let mut input = ui::TextInputState::single_line(window, cx);
@@ -263,8 +267,10 @@ impl EditorWindow {
                 id(index).map_or(Ok(()), |id| library.rename(&id, name))
             }
             LibraryDialog::Delete { index } => id(index).map_or(Ok(()), |id| library.remove(&id)),
+            LibraryDialog::RenameLibrary => library.set_name(name),
         };
         self.library.items = library.items();
+        self.library.name = library.name();
         match result {
             Ok(()) if dialog == LibraryDialog::Create => {
                 self.show_notice(tr::editor::library::saved(name.to_string()), window, cx);
@@ -309,6 +315,12 @@ impl EditorWindow {
                 false,
                 input(),
             ),
+            LibraryDialog::RenameLibrary => (
+                tr::editor::library::rename_library(),
+                tr::editor::library::rename(),
+                false,
+                input(),
+            ),
             LibraryDialog::Delete { index } => (
                 tr::editor::library::delete(),
                 tr::editor::library::delete(),
@@ -330,7 +342,7 @@ impl EditorWindow {
 
     /// Whether a segment dragged off the timeline is over the open library.
     fn over_library(&self, position: Point<Pixels>, window: &Window) -> bool {
-        if !self.library.open || self.panel_hidden() {
+        if !self.library.open || self.panel_hidden() || self.in_timeline_window(window) {
             return false;
         }
         let viewport = window.viewport_size();
@@ -715,16 +727,10 @@ impl EditorWindow {
             .collect();
         let header = crate::editor_side_panel::panel_header(
             &theme,
-            tr::editor::library::title(),
+            self.library_name(),
             (!self.library.items.is_empty())
                 .then(|| SharedString::from(self.library.items.len().to_string())),
-            ui::EditorButton::plain(&theme, "library-add-selected")
-                .left_icon("icons/circle-plus.svg")
-                .label(tr::editor::library::add_selected())
-                .tooltip(&theme, tr::editor::library::add_hint())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.save_selection_to_library(window, cx);
-                })),
+            self.library_actions(cx),
         );
         let panel = div()
             .size_full()
@@ -771,6 +777,147 @@ impl EditorWindow {
                     ),
             )
             .into_any_element()
+    }
+
+    fn library_name(&self) -> SharedString {
+        self.library
+            .name
+            .clone()
+            .map_or_else(|| tr::editor::library::title().into(), SharedString::from)
+    }
+
+    fn library_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .child(
+                ui::EditorButton::plain(&theme, "library-rename")
+                    .left_icon("icons/pencil.svg")
+                    .tooltip(&theme, tr::editor::library::rename_library())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let name = this.library_name().to_string();
+                        this.open_library_dialog(LibraryDialog::RenameLibrary, name, window, cx);
+                    })),
+            )
+            .child(
+                ui::EditorButton::plain(&theme, "library-import")
+                    .left_icon("icons/import.svg")
+                    .tooltip(&theme, tr::editor::library::import())
+                    .on_click(cx.listener(|this, _, window, cx| this.import_library(window, cx))),
+            )
+            .child(
+                ui::EditorButton::plain(&theme, "library-export")
+                    .left_icon("icons/upload-arrow.svg")
+                    .tooltip(&theme, tr::editor::library::export())
+                    .disabled(self.library.items.is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| this.export_library(window, cx))),
+            )
+            .child(
+                ui::EditorButton::plain(&theme, "library-add-selected")
+                    .left_icon("icons/circle-plus.svg")
+                    .label(tr::editor::library::add_selected())
+                    .tooltip(&theme, tr::editor::library::add_hint())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.save_selection_to_library(window, cx);
+                    })),
+            )
+    }
+
+    fn export_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = dirs::document_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_default();
+        let name = sanitize_filename::sanitize(format!(
+            "{}.{}",
+            self.library_name(),
+            crate::my_library::PACK_EXTENSION
+        ));
+        let chosen = cx.prompt_for_new_path(&folder, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            let path = path.with_extension(crate::my_library::PACK_EXTENSION);
+            let target = path.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { MyLibrary::open().export(&target) })
+                .await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(count) => {
+                    tracing::info!(count, "My Library exported");
+                    let file = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    this.show_notice(tr::editor::library::exported(file), window, cx);
+                }
+                Err(error) => {
+                    tracing::error!("exporting My Library failed: {error}");
+                    this.show_notice(tr::editor::library::export_failed(), window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn import_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.import_library_file(path, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn import_library_file(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { MyLibrary::open().import(&path) })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                let library = MyLibrary::open();
+                this.library.items = library.items();
+                this.library.name = library.name();
+                let message = match result {
+                    Ok(crate::my_library::Imported {
+                        added: 0,
+                        updated: 0,
+                    }) => tr::editor::library::import_nothing().to_string(),
+                    Ok(imported) => tr::editor::library::imported(imported.added, imported.updated),
+                    Err(error) => {
+                        tracing::error!("importing a library failed: {error}");
+                        tr::editor::library::import_failed().to_string()
+                    }
+                };
+                this.show_notice(message, window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn render_library_row(
@@ -921,16 +1068,13 @@ impl EditorWindow {
 
     fn over_timeline(&self, position: Point<Pixels>, window: &Window) -> bool {
         let height = f32::from(window.viewport_size().height);
-        f32::from(position.y)
-            >= height - self.clamp_timeline_height(self.preferred_timeline_height(), height) - 8.
+        self.timeline_card_height(window)
+            .is_some_and(|card| f32::from(position.y) >= height - card - 8.)
     }
 
     fn drop_time(&self, position: Point<Pixels>, window: &Window) -> f64 {
         if self.over_timeline(position, window) {
-            self.time_at(
-                f32::from(position.x),
-                f32::from(window.viewport_size().width),
-            )
+            self.time_at(f32::from(position.x), self.timeline_width(window))
         } else {
             self.playhead
         }
@@ -939,7 +1083,7 @@ impl EditorWindow {
     /// The start or end of a clip within reach of the pointer at `at`, else
     /// `at` itself.
     fn near_cut(&self, at: f64, window: &Window) -> f64 {
-        let width = f32::from(window.viewport_size().width);
+        let width = self.timeline_width(window);
         let left = timeline::content_left();
         let reach =
             self.time_at(left + edits::SPLIT_SNAP_PX as f32, width) - self.time_at(left, width);
@@ -984,7 +1128,8 @@ impl EditorWindow {
         .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
             this.library.drop_x = None;
             let at = this.drop_time(window.mouse_position(), window);
-            this.drop_files(paths.paths(), at, window, cx);
+            let near = this.near_cut(at, window);
+            this.drop_files_in_main(paths.paths().to_vec(), at, near, window, cx);
         }))
         .on_drop(cx.listener(|this, drag: &LibraryDrag, window, cx| {
             this.library.drop_x = None;
@@ -999,17 +1144,14 @@ impl EditorWindow {
 
     pub(super) fn render_drop_line(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let x = self.library.drop_x.filter(|_| cx.has_active_drag())?;
-        let height = f32::from(window.viewport_size().height);
+        let height = self.timeline_card_height(window)?;
         Some(
             div()
                 .absolute()
                 .left(px(x - 1.))
                 .bottom(px(8.))
                 .w(px(2.))
-                .h(px(self.clamp_timeline_height(
-                    self.preferred_timeline_height(),
-                    height,
-                ) - 8.))
+                .h(px(height - 8.))
                 .bg(gpui::rgb(timeline::track_color::SELECTED))
                 .into_any_element(),
         )
@@ -1019,10 +1161,18 @@ impl EditorWindow {
         &mut self,
         paths: &[PathBuf],
         at: f64,
+        near_cut: f64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.blank_start_shown() || !self.project_ready() {
+            return;
+        }
+        if let Some(library) = paths.iter().find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == crate::my_library::PACK_EXTENSION)
+        }) {
+            self.import_library_file(library.clone(), window, cx);
             return;
         }
         let files = blank_start::sort_dropped(paths);
@@ -1039,7 +1189,7 @@ impl EditorWindow {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            self.import_recording_at(recording, Some(self.near_cut(at, window)), window, cx);
+            self.import_recording_at(recording, Some(near_cut), window, cx);
             self.show_notice(tr::editor::library::importing_video(name), window, cx);
         }
         self.import_media(files.images, files.audio, at, window, cx);

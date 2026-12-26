@@ -77,6 +77,9 @@ impl LoadedProject {
                 .map(|segment| segment.display.duration)
                 .collect::<Vec<_>>(),
         );
+        if let Some(timeline) = config.timeline.as_mut() {
+            timeline.apply_speed_curves();
+        }
         Ok(Self {
             path: path.to_path_buf(),
             config,

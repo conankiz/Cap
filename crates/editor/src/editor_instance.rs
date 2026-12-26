@@ -624,6 +624,7 @@ impl EditorInstance {
                             hide_cursor: None,
                             voice_eq: None,
                             volume: None,
+                            speed_curve: None,
                         }],
                         _ => {
                             warn!(
@@ -660,6 +661,7 @@ impl EditorInstance {
                             hide_cursor: None,
                             voice_eq: None,
                             volume: None,
+                            speed_curve: None,
                         })
                     })
                     .collect(),

@@ -4,7 +4,10 @@
 //! `library.json` lists the items; the pictures and sounds they use are
 //! copied beside it, so an item outlives the project it came from.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::{Read as _, Seek as _, Write as _},
+    path::{Path, PathBuf},
+};
 
 use cap_project::{AudioTrackSegment, ImageSegment, MaskSegment, ShapeSegment, TextSegment};
 use serde::{Deserialize, Serialize};
@@ -96,6 +99,10 @@ pub struct LibraryItem {
     pub id: String,
     pub name: String,
     pub segments: Vec<LibrarySegment>,
+    /// When it was last changed, in milliseconds: of the same item in two
+    /// libraries, the newer one is kept.
+    #[serde(default)]
+    pub updated: u64,
 }
 
 impl LibraryItem {
@@ -118,8 +125,53 @@ enum Entry {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Index {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     #[serde(default)]
     items: Vec<Entry>,
+}
+
+/// An exported library starts with this, then the length of the JSON that
+/// lists the items and files, then that JSON, then the files one after another.
+const PACK_MAGIC: &[u8; 8] = b"CAPLIB1\n";
+const PACK_HEAD_MAX: u64 = 64 * 1024 * 1024;
+pub const PACK_EXTENSION: &str = "caplibrary";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PackedFile {
+    path: String,
+    size: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Packed {
+    #[serde(default)]
+    name: Option<String>,
+    items: Vec<LibraryItem>,
+    files: Vec<PackedFile>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Imported {
+    pub added: usize,
+    pub updated: usize,
+}
+
+fn read_pack_head(file: &mut std::fs::File, total: u64) -> Result<Packed, String> {
+    let not_ours = || "This is not an exported library".to_string();
+    let mut magic = [0; 8];
+    let mut length = [0; 8];
+    file.read_exact(&mut magic).map_err(|_| not_ours())?;
+    file.read_exact(&mut length).map_err(|_| not_ours())?;
+    let length = u64::from_le_bytes(length);
+    if &magic != PACK_MAGIC || length > PACK_HEAD_MAX || length > total {
+        return Err(not_ours());
+    }
+    let mut head = Vec::new();
+    file.take(length)
+        .read_to_end(&mut head)
+        .map_err(|error| error.to_string())?;
+    serde_json::from_slice(&head).map_err(|error| error.to_string())
 }
 
 pub struct MyLibrary {
@@ -156,6 +208,164 @@ impl MyLibrary {
         }
     }
 
+    /// What the person calls the library, once they have named it.
+    pub fn name(&self) -> Option<String> {
+        self.read().ok()?.name
+    }
+
+    pub fn set_name(&self, name: &str) -> Result<(), String> {
+        let mut index = self.read()?;
+        index.name = Some(clean_name(name)).filter(|name| !name.is_empty());
+        self.write(&index)
+    }
+
+    /// Writes the whole library, with the pictures and sounds it uses, into
+    /// one file another computer can import. Returns how many items it holds.
+    pub fn export(&self, target: &Path) -> Result<usize, String> {
+        let index = self.read()?;
+        let items: Vec<LibraryItem> = index
+            .items
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Item(item) => Some(item),
+                Entry::Unknown(_) => None,
+            })
+            .collect();
+        let mut files = Vec::new();
+        for path in items
+            .iter()
+            .flat_map(|item| &item.segments)
+            .filter_map(LibrarySegment::asset)
+        {
+            let source = self.root.join(path);
+            let size = std::fs::metadata(&source)
+                .map_err(|error| format!("{}: {error}", source.display()))?
+                .len();
+            files.push(PackedFile {
+                path: path.to_string(),
+                size,
+            });
+        }
+        let count = items.len();
+        let head = serde_json::to_vec(&Packed {
+            name: index.name,
+            items,
+            files,
+        })
+        .map_err(|error| error.to_string())?;
+        let packed: Packed = serde_json::from_slice(&head).map_err(|error| error.to_string())?;
+        let folder = target.parent().ok_or("There is no folder to save in")?;
+        let mut staged =
+            tempfile::NamedTempFile::new_in(folder).map_err(|error| error.to_string())?;
+        let mut write = || -> std::io::Result<()> {
+            staged.write_all(PACK_MAGIC)?;
+            staged.write_all(&(head.len() as u64).to_le_bytes())?;
+            staged.write_all(&head)?;
+            for file in &packed.files {
+                let mut source = std::fs::File::open(self.root.join(&file.path))?;
+                if std::io::copy(&mut source, &mut staged)? != file.size {
+                    return Err(std::io::Error::other("A library file changed while saving"));
+                }
+            }
+            staged.flush()
+        };
+        write().map_err(|error| error.to_string())?;
+        staged.persist(target).map_err(|error| error.to_string())?;
+        Ok(count)
+    }
+
+    /// Adds what an exported file holds. An item that is here already is
+    /// replaced only by a newer one, so the same file can be imported again.
+    pub fn import(&self, source: &Path) -> Result<Imported, String> {
+        let mut index = self.read()?;
+        let mut file = std::fs::File::open(source).map_err(|error| error.to_string())?;
+        let total = file.metadata().map_err(|error| error.to_string())?.len();
+        let packed = read_pack_head(&mut file, total)?;
+        let held: u64 = packed.files.iter().map(|file| file.size).sum();
+        if file.stream_position().map_err(|error| error.to_string())? + held != total {
+            return Err("The library file is incomplete".into());
+        }
+        let staging = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let mut staged = std::collections::HashMap::new();
+        for (position, packed) in packed.files.iter().enumerate() {
+            let path = staging.path().join(position.to_string());
+            let mut target = std::fs::File::create(&path).map_err(|error| error.to_string())?;
+            std::io::copy(&mut (&mut file).take(packed.size), &mut target)
+                .map_err(|error| error.to_string())?;
+            staged.insert(packed.path.clone(), path);
+        }
+
+        let mut imported = Imported::default();
+        let mut replaced = Vec::new();
+        let mut added = Vec::new();
+        for mut item in packed.items {
+            if item.segments.is_empty() {
+                continue;
+            }
+            let current = find(&mut index, &item.id);
+            if current
+                .as_ref()
+                .is_some_and(|current| current.updated >= item.updated)
+            {
+                continue;
+            }
+            self.unpack_segments(&mut item, &staged)?;
+            match current {
+                Some(current) => {
+                    replaced.push(std::mem::replace(current, item));
+                    imported.updated += 1;
+                }
+                None => {
+                    added.push(Entry::Item(item));
+                    imported.added += 1;
+                }
+            }
+        }
+        index.items.splice(0..0, added);
+        if index.name.is_none() {
+            index.name = packed.name.map(|name| clean_name(&name));
+        }
+        self.write(&index)?;
+        for item in &replaced {
+            self.remove_assets(&item.segments);
+        }
+        Ok(imported)
+    }
+
+    fn unpack_segments(
+        &self,
+        item: &mut LibraryItem,
+        staged: &std::collections::HashMap<String, PathBuf>,
+    ) -> Result<(), String> {
+        item.name = clean_name(&item.name);
+        let prefix = new_id();
+        for (position, segment) in item.segments.iter_mut().enumerate() {
+            let Some(path) = segment.asset() else {
+                continue;
+            };
+            let source = staged.get(path).ok_or("The library file is incomplete")?;
+            let relative = self.asset_name(&prefix, position, Path::new(path));
+            std::fs::create_dir_all(self.root.join(ASSETS)).map_err(|error| error.to_string())?;
+            std::fs::copy(source, self.root.join(&relative)).map_err(|error| error.to_string())?;
+            segment.set_asset(relative);
+        }
+        Ok(())
+    }
+
+    fn asset_name(&self, prefix: &str, position: usize, source: &Path) -> String {
+        let extension = source
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .filter(|extension| {
+                extension
+                    .chars()
+                    .all(|letter| letter.is_ascii_alphanumeric())
+            })
+            .unwrap_or("bin")
+            .to_ascii_lowercase();
+        format!("{ASSETS}/{prefix}-{position}.{extension}")
+    }
+
     pub fn add(
         &self,
         name: &str,
@@ -171,6 +381,7 @@ impl MyLibrary {
                 id: id.clone(),
                 name: clean_name(name),
                 segments,
+                updated: now_millis(),
             }),
         );
         self.write(&index)?;
@@ -189,6 +400,7 @@ impl MyLibrary {
             &mut item.segments,
             self.store_segments(&new_id(), segments, project)?,
         );
+        item.updated = now_millis();
         self.write(&index)?;
         self.remove_assets(&old);
         Ok(())
@@ -196,7 +408,9 @@ impl MyLibrary {
 
     pub fn rename(&self, id: &str, name: &str) -> Result<(), String> {
         let mut index = self.read()?;
-        find(&mut index, id).ok_or("The library item is gone")?.name = clean_name(name);
+        let item = find(&mut index, id).ok_or("The library item is gone")?;
+        item.name = clean_name(name);
+        item.updated = now_millis();
         self.write(&index)
     }
 
@@ -235,12 +449,7 @@ impl MyLibrary {
             let Some(source) = segment.asset().map(|path| project.join(path)) else {
                 continue;
             };
-            let extension = source
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .unwrap_or("bin")
-                .to_ascii_lowercase();
-            let relative = format!("{ASSETS}/{prefix}-{position}.{extension}");
+            let relative = self.asset_name(prefix, position, &source);
             std::fs::create_dir_all(self.root.join(ASSETS)).map_err(|error| error.to_string())?;
             std::fs::copy(&source, self.root.join(&relative))
                 .map_err(|error| format!("{}: {error}", source.display()))?;
@@ -296,6 +505,12 @@ fn clean_name(name: &str) -> String {
         .chars()
         .take(NAME_MAX_CHARS)
         .collect()
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 fn new_id() -> String {
@@ -365,6 +580,69 @@ mod tests {
         assert!(!asset.exists(), "the replaced logo is cleaned up");
         library.remove(&id).unwrap();
         assert!(library.items().is_empty());
+    }
+
+    #[test]
+    fn an_exported_library_opens_the_same_on_another_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("logo.png"), b"logo").unwrap();
+        let mac = MyLibrary::at(dir.path().join("mac"));
+        let windows = MyLibrary::at(dir.path().join("windows"));
+        let file = dir.path().join("mine.caplibrary");
+        let id = mac.add("Logo", vec![logo("logo.png")], dir.path()).unwrap();
+        mac.add("Title", vec![text(0., 2.)], dir.path()).unwrap();
+        mac.set_name(" MyLi ").unwrap();
+        windows
+            .add("Only here", vec![text(0., 1.)], dir.path())
+            .unwrap();
+
+        assert_eq!(mac.export(&file).unwrap(), 2);
+        let both = Imported {
+            added: 2,
+            updated: 0,
+        };
+        assert_eq!(windows.import(&file).unwrap(), both);
+        assert_eq!(windows.name().as_deref(), Some("MyLi"));
+        let names = |library: &MyLibrary| -> Vec<String> {
+            library.items().into_iter().map(|item| item.name).collect()
+        };
+        assert_eq!(names(&windows), ["Title", "Logo", "Only here"]);
+        let asset = windows.asset_path(windows.items()[1].segments[0].asset().unwrap());
+        assert_eq!(std::fs::read(asset).unwrap(), b"logo");
+
+        assert_eq!(windows.import(&file).unwrap(), Imported::default());
+        mac.rename(&id, "Company logo").unwrap();
+        let mut index = mac.read().unwrap();
+        find(&mut index, &id).unwrap().updated += 1000;
+        mac.write(&index).unwrap();
+        mac.export(&file).unwrap();
+        let renamed = Imported {
+            added: 0,
+            updated: 1,
+        };
+        assert_eq!(windows.import(&file).unwrap(), renamed);
+        assert_eq!(names(&windows), ["Title", "Company logo", "Only here"]);
+        assert_eq!(
+            std::fs::read_dir(windows.root.join(ASSETS))
+                .unwrap()
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_library_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = MyLibrary::at(dir.path().join("library"));
+        library.add("Hi", vec![text(0., 1.)], dir.path()).unwrap();
+        let file = dir.path().join("x.caplibrary");
+        library.export(&file).unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        for broken in [&b"hello"[..], &bytes[..bytes.len() - 1], &[]] {
+            std::fs::write(&file, broken).unwrap();
+            assert!(library.import(&file).is_err());
+        }
+        assert_eq!(library.items().len(), 1);
     }
 
     #[test]

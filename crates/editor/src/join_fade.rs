@@ -88,6 +88,7 @@ mod tests {
             volume: None,
             hide_cursor: None,
             voice_eq: None,
+            speed_curve: None,
         }
     }
 

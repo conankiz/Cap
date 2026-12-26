@@ -10,6 +10,7 @@ use cap_project::ClipTransitionType;
 use cap_rendering::{TransitionComposite, TransitionDip, TransitionLayer};
 use gpui::{AnyElement, Div};
 
+const TRANSITION_POPOVER_HEIGHT_ESTIMATE: f32 = 380.;
 const THUMBNAIL_WIDTH: f32 = 58.;
 const THUMBNAIL_HEIGHT: f32 = 36.;
 const THUMBNAIL_INSET: f32 = 5.;
@@ -166,6 +167,7 @@ impl EditorWindow {
             origin,
             window.viewport_size(),
             TRANSITION_POPOVER_WIDTH,
+            TRANSITION_POPOVER_HEIGHT_ESTIMATE,
         );
         self.transition_popover = Some(TransitionPopover {
             index,

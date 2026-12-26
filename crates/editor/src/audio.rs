@@ -165,6 +165,8 @@ struct SpeedAudioProcessorKey {
     mode: ClipSpeedAudioMode,
     segment_start_samples: usize,
     segment_end_samples: usize,
+    joins_previous: bool,
+    joins_next: bool,
     mic_volume_bits: u32,
     improve_microphone: bool,
     isolation: VoiceIsolation,
@@ -192,7 +194,7 @@ struct SpeedAudioProcessor {
     input_data: Vec<f32>,
     recording_clip: u32,
     input_samples: usize,
-    segment_end_samples: usize,
+    input_end_samples: usize,
     discard_output_samples: usize,
     expected_source_sample: f64,
     timescale: f64,
@@ -832,6 +834,8 @@ impl AudioRenderer {
             mode: source.segment.speed_audio_mode.unwrap_or_default(),
             segment_start_samples: self.playhead_to_samples(source.segment.start),
             segment_end_samples: self.playhead_to_samples(source.segment.end),
+            joins_previous: plays_on(project, source.segment_index),
+            joins_next: plays_on(project, source.segment_index + 1),
             mic_volume_bits: project.audio.mic_volume_db.to_bits(),
             improve_microphone: project.audio.improve,
             isolation: project.audio.isolation,
@@ -864,10 +868,45 @@ impl AudioRenderer {
         });
 
         if existing.is_none() {
+            let clip = ClipAudio {
+                data: &self.data,
+                voice_tone: key.voice_tone,
+            };
+            let previous_end = self
+                .speed_audio_processors
+                .iter_mut()
+                .flatten()
+                .find(|slot| slot.key.leads_into(&key))
+                .and_then(|slot| match &mut slot.state {
+                    SpeedAudioProcessorState::Ready(processor)
+                        if processor.is_contiguous(requested_source_sample) =>
+                    {
+                        processor.play_on(clip, project)
+                    }
+                    _ => None,
+                });
+            let mut state = speed_audio_processor_state(
+                key,
+                match &previous_end {
+                    Some(_) => {
+                        requested_source_sample
+                            - SPEED_JOIN_SEARCH_SAMPLES as f64 * source.segment.timescale
+                    }
+                    None => requested_source_sample,
+                },
+            );
+            if let (Some(previous_end), SpeedAudioProcessorState::Ready(processor)) =
+                (previous_end, &mut state)
+                && let Err(error) =
+                    processor.join_onto(&previous_end, requested_source_sample, clip, project)
+            {
+                warn!(?error, "Unable to join speed audio");
+                state = speed_audio_processor_state(key, requested_source_sample);
+            }
             self.speed_audio_processors[slot_index] = Some(SpeedAudioProcessorSlot {
                 key,
                 last_used: self.speed_audio_use_counter,
-                state: speed_audio_processor_state(key, requested_source_sample),
+                state,
             });
         }
 
@@ -1237,6 +1276,43 @@ impl VoiceEnhancementCache {
 
 const SPEED_AUDIO_INPUT_BLOCK_SAMPLES: usize = 4_096;
 const SPEED_AUDIO_PREROLL_SAMPLES: usize = 2_400;
+/// Two pieces of one take at different speeds are blended over this many
+/// samples (10 ms).
+const SPEED_JOIN_SAMPLES: usize = 480;
+/// How far either way the next piece may shift (6 ms) so its waveform lines up
+/// with the one it is blended with, instead of cancelling it.
+const SPEED_JOIN_SEARCH_SAMPLES: usize = 288;
+
+/// Whether clip `index` carries on in the same take where the clip before it
+/// stops, with only the speed changing, as the pieces of a speed curve do.
+fn plays_on(project: &ProjectConfiguration, index: usize) -> bool {
+    let Some(timeline) = project.timeline.as_ref() else {
+        return false;
+    };
+    let (Some(previous), Some(next)) = (
+        index
+            .checked_sub(1)
+            .and_then(|previous| timeline.segments.get(previous)),
+        timeline.segments.get(index),
+    ) else {
+        return false;
+    };
+    previous.recording_clip == next.recording_clip
+        && (previous.end - next.start).abs() < 1e-6
+        && previous.timescale != 1.0
+        && next.timescale != 1.0
+        && previous.speed_audio_mode == next.speed_audio_mode
+        && timeline.effective_transition(index).is_none()
+}
+
+impl SpeedAudioProcessorKey {
+    fn leads_into(&self, next: &Self) -> bool {
+        next.joins_previous
+            && self.segment_index + 1 == next.segment_index
+            && self.recording_clip == next.recording_clip
+            && self.mode == next.mode
+    }
+}
 
 fn project_stereo_mode_key(mode: &cap_project::StereoMode) -> u8 {
     match mode {
@@ -1292,14 +1368,25 @@ impl SpeedAudioProcessor {
             .parse(&speed_audio_filter(key.mode, timescale)?)?;
         graph.validate()?;
 
-        let requested_source_sample = requested_source_sample.clamp(
-            key.segment_start_samples as f64,
-            key.segment_end_samples as f64,
-        );
+        let beyond = |output_samples: usize| (output_samples as f64 * timescale).ceil() as usize;
+        let input_start_samples = if key.joins_previous {
+            key.segment_start_samples.saturating_sub(beyond(
+                SPEED_AUDIO_PREROLL_SAMPLES + SPEED_JOIN_SEARCH_SAMPLES,
+            ))
+        } else {
+            key.segment_start_samples
+        };
+        let input_end_samples = if key.joins_next {
+            key.segment_end_samples + beyond(SPEED_AUDIO_PREROLL_SAMPLES * 2)
+        } else {
+            key.segment_end_samples
+        };
+        let requested_source_sample = requested_source_sample
+            .clamp(input_start_samples as f64, key.segment_end_samples as f64);
         let preroll_source_samples = (SPEED_AUDIO_PREROLL_SAMPLES as f64 * timescale).ceil();
         let input_samples = (requested_source_sample - preroll_source_samples)
             .floor()
-            .max(key.segment_start_samples as f64) as usize;
+            .max(input_start_samples as f64) as usize;
         let discard_output_samples =
             ((requested_source_sample - input_samples as f64) / timescale).round() as usize;
 
@@ -1309,7 +1396,7 @@ impl SpeedAudioProcessor {
             input_data: Vec::with_capacity(SPEED_AUDIO_INPUT_BLOCK_SAMPLES * 2),
             recording_clip: key.recording_clip,
             input_samples,
-            segment_end_samples: key.segment_end_samples,
+            input_end_samples,
             discard_output_samples,
             expected_source_sample: requested_source_sample,
             timescale,
@@ -1322,6 +1409,68 @@ impl SpeedAudioProcessor {
         (requested_source_sample - self.expected_source_sample).abs() <= 2.0
     }
 
+    /// What would be heard next if the piece did not end here.
+    fn play_on(&mut self, clip: ClipAudio<'_>, project: &ProjectConfiguration) -> Option<Vec<f32>> {
+        let mut next = vec![0.0; SPEED_JOIN_SAMPLES * 2];
+        let written = self
+            .render(
+                clip,
+                project,
+                self.expected_source_sample,
+                SPEED_JOIN_SAMPLES,
+                0,
+                &mut next,
+            )
+            .ok()?;
+        (written == SPEED_JOIN_SAMPLES).then_some(next)
+    }
+
+    /// Starts this piece where it best matches `previous`, the sound it takes
+    /// over from, and blends the two.
+    fn join_onto(
+        &mut self,
+        previous: &[f32],
+        requested_source_sample: f64,
+        clip: ClipAudio<'_>,
+        project: &ProjectConfiguration,
+    ) -> Result<(), ffmpeg::Error> {
+        self.fill_pending(
+            SPEED_JOIN_SAMPLES + SPEED_JOIN_SEARCH_SAMPLES * 2,
+            clip,
+            project,
+        )?;
+        self.discard_pending();
+        let pending = self.pending.make_contiguous();
+        let likeness = |shift: usize| -> f32 {
+            let Some(candidate) = pending.get(shift * 2..shift * 2 + previous.len()) else {
+                return f32::NEG_INFINITY;
+            };
+            let (mut product, mut energy) = (0.0, 1e-9);
+            for (a, b) in candidate.iter().zip(previous) {
+                product += a * b;
+                energy += a * a;
+            }
+            product / energy.sqrt()
+        };
+        let mut best = (
+            SPEED_JOIN_SEARCH_SAMPLES,
+            likeness(SPEED_JOIN_SEARCH_SAMPLES),
+        );
+        for shift in 0..=SPEED_JOIN_SEARCH_SAMPLES * 2 {
+            let likeness = likeness(shift);
+            if likeness > best.1 {
+                best = (shift, likeness);
+            }
+        }
+        self.pending.drain(..(best.0 * 2).min(self.pending.len()));
+        for (index, (sample, previous)) in self.pending.iter_mut().zip(previous).enumerate() {
+            let progress = (index / 2) as f32 / SPEED_JOIN_SAMPLES as f32;
+            *sample = previous + (*sample - previous) * progress;
+        }
+        self.expected_source_sample = requested_source_sample;
+        Ok(())
+    }
+
     fn render(
         &mut self,
         clip: ClipAudio<'_>,
@@ -1331,25 +1480,8 @@ impl SpeedAudioProcessor {
         out_offset: usize,
         out: &mut [f32],
     ) -> Result<usize, ffmpeg::Error> {
-        let target_samples = samples.saturating_add(self.discard_output_samples);
-        while self.pending.len() / 2 < target_samples {
-            if self.input_samples < self.segment_end_samples {
-                self.feed_input(clip, project)?;
-            } else if !self.flushed {
-                let mut source = self.graph.get("in").ok_or(ffmpeg::Error::InvalidData)?;
-                source.source().flush()?;
-                self.flushed = true;
-            } else {
-                break;
-            }
-            self.drain_output()?;
-        }
-
-        let discard = self.discard_output_samples.min(self.pending.len() / 2);
-        for _ in 0..discard * 2 {
-            self.pending.pop_front();
-        }
-        self.discard_output_samples -= discard;
+        self.fill_pending(samples, clip, project)?;
+        self.discard_pending();
 
         let available_output = out.len().saturating_sub(out_offset) / 2;
         let written = samples.min(available_output).min(self.pending.len() / 2);
@@ -1361,13 +1493,42 @@ impl SpeedAudioProcessor {
         Ok(written)
     }
 
+    fn discard_pending(&mut self) {
+        let discard = self.discard_output_samples.min(self.pending.len() / 2);
+        self.pending.drain(..discard * 2);
+        self.discard_output_samples -= discard;
+    }
+
+    fn fill_pending(
+        &mut self,
+        samples: usize,
+        clip: ClipAudio<'_>,
+        project: &ProjectConfiguration,
+    ) -> Result<(), ffmpeg::Error> {
+        let target_samples = samples.saturating_add(self.discard_output_samples);
+        while self.pending.len() / 2 < target_samples {
+            if self.input_samples < self.input_end_samples {
+                self.feed_input(clip, project)?;
+            } else if !self.flushed {
+                let mut source = self.graph.get("in").ok_or(ffmpeg::Error::InvalidData)?;
+                source.source().flush()?;
+                self.flushed = true;
+            } else {
+                break;
+            }
+            self.drain_output()?;
+        }
+
+        Ok(())
+    }
+
     fn feed_input(
         &mut self,
         clip: ClipAudio<'_>,
         project: &ProjectConfiguration,
     ) -> Result<(), ffmpeg::Error> {
         let samples = SPEED_AUDIO_INPUT_BLOCK_SAMPLES
-            .min(self.segment_end_samples.saturating_sub(self.input_samples));
+            .min(self.input_end_samples.saturating_sub(self.input_samples));
         self.input_data.resize(samples * 2, 0.0);
         self.input_data.fill(0.0);
         render_audio_data_chunk(
@@ -4275,6 +4436,7 @@ mod tests {
                         hide_cursor: None,
                         voice_eq: None,
                         volume: None,
+                        speed_curve: None,
                     },
                     TimelineSegment {
                         recording_clip: 0,
@@ -4286,6 +4448,7 @@ mod tests {
                         hide_cursor: None,
                         voice_eq: None,
                         volume: None,
+                        speed_curve: None,
                     },
                     TimelineSegment {
                         recording_clip: 0,
@@ -4297,6 +4460,7 @@ mod tests {
                         hide_cursor: None,
                         voice_eq: None,
                         volume: None,
+                        speed_curve: None,
                     },
                     TimelineSegment {
                         recording_clip: 1,
@@ -4308,6 +4472,7 @@ mod tests {
                         hide_cursor: None,
                         voice_eq: None,
                         volume: None,
+                        speed_curve: None,
                     },
                     TimelineSegment {
                         recording_clip: 1,
@@ -4319,6 +4484,7 @@ mod tests {
                         hide_cursor: None,
                         voice_eq: None,
                         volume: None,
+                        speed_curve: None,
                     },
                     TimelineSegment {
                         recording_clip: 1,
@@ -4330,6 +4496,7 @@ mod tests {
                         hide_cursor: None,
                         voice_eq: None,
                         volume: None,
+                        speed_curve: None,
                     },
                 ],
                 transitions: Vec::new(),
@@ -4584,6 +4751,60 @@ mod tests {
                 renderer.set_playhead(1.0, &project);
                 let (_, seek_samples) = renderer.render_frame_raw(4_800, &project).unwrap();
                 assert!(mean_abs(&seek_samples) > 0.1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_speed_curve_is_heard_without_gaps() {
+        for mode in [
+            ClipSpeedAudioMode::MaintainPitch,
+            ClipSpeedAudioMode::MatchSpeed,
+        ] {
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join("tone.wav");
+            write_sine_wav(&path, 440.0, 8.0);
+            let audio_segments = vec![AudioSegment {
+                tracks: vec![AudioSegmentTrack::new(
+                    Arc::new(AudioData::from_file(&path).unwrap()),
+                    gain,
+                    stereo,
+                    no_offset,
+                )],
+            }];
+            let points: Vec<_> = [(0.0, 0.5), (0.4, 3.0), (0.7, 0.8), (1.0, 2.0)]
+                .map(|(position, speed)| cap_project::SpeedPoint { position, speed })
+                .to_vec();
+            let average = cap_project::SpeedCurve::new(&points)
+                .unwrap()
+                .average_speed();
+            let mut curved = segment(0, 0.0, 7.0, average);
+            curved.speed_audio_mode = Some(mode);
+            curved.speed_curve = Some(points);
+            let mut project = music_project(Vec::new());
+            let timeline = project.timeline.as_mut().unwrap();
+            timeline.segments = vec![curved];
+            timeline.apply_speed_curves();
+            assert!(timeline.segments.len() > 20);
+            let duration = timeline.duration();
+
+            let mut renderer = AudioRenderer::new(audio_segments);
+            let stream = render_export_audio(&mut renderer, &project, 30, (duration * 30.0) as u64);
+
+            let usual = mean_abs(&stream);
+            assert!(usual > 0.1);
+            let window = AudioData::SAMPLE_RATE as usize / 50 * 2;
+            for (index, samples) in stream.chunks_exact(window).enumerate() {
+                let level = mean_abs(samples);
+                assert!(
+                    level > usual * 0.6,
+                    "{mode:?}: {level} against {usual} at {:.2}s",
+                    index as f64 / 50.0
+                );
+            }
+            if mode == ClipSpeedAudioMode::MaintainPitch {
+                let frequency = estimate_left_frequency(&stream, 0.5, duration - 0.5);
+                assert!((frequency - 440.0).abs() < 25.0, "{frequency} Hz");
             }
         }
     }
@@ -4868,6 +5089,7 @@ mod tests {
             hide_cursor: None,
             voice_eq: None,
             volume: None,
+            speed_curve: None,
         }
     }
 

@@ -301,23 +301,27 @@ impl TranscriptDoc {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Mapping {
     pub segment: usize,
     pub recording_clip: u32,
     pub source_start: f64,
     pub source_end: f64,
     pub effective_start: f64,
-    pub timescale: f64,
+    pub pace: cap_project::ClipPace,
 }
 
 impl Mapping {
     pub fn effective_end(&self) -> f64 {
-        self.effective_start + (self.source_end - self.source_start) / self.timescale
+        self.effective_at(self.source_end)
     }
 
     pub fn effective_at(&self, source: f64) -> f64 {
-        self.effective_start + (source - self.source_start) / self.timescale
+        self.effective_start + self.pace.time_to(source - self.source_start)
+    }
+
+    pub fn source_at(&self, effective: f64) -> f64 {
+        self.source_start + self.pace.footage_after(effective - self.effective_start)
     }
 }
 
@@ -351,7 +355,7 @@ pub fn build_mappings(
                 source_start: offset + segment.start,
                 source_end: offset + segment.end,
                 effective_start,
-                timescale: segment.timescale,
+                pace: segment.pace(),
             }
         })
         .collect()
@@ -731,11 +735,7 @@ impl TranscriptEdl {
             let start = from.max(mapping.effective_start);
             let end = until.min(mapping.effective_end());
             if end > start {
-                pieces.push(
-                    mapping.source_start + (start - mapping.effective_start) * mapping.timescale
-                        ..mapping.source_start
-                            + (end - mapping.effective_start) * mapping.timescale,
-                );
+                pieces.push(mapping.source_at(start)..mapping.source_at(end));
             }
             previous_end = Some(mapping.effective_end());
         }
@@ -749,9 +749,7 @@ impl TranscriptEdl {
             .partition_point(|mapping| mapping.effective_start <= effective)
             .checked_sub(1)?;
         let mapping = &self.mappings[index];
-        (effective <= mapping.effective_end() + 1e-9).then_some(
-            mapping.source_start + (effective - mapping.effective_start) * mapping.timescale,
-        )
+        (effective <= mapping.effective_end() + 1e-9).then(|| mapping.source_at(effective))
     }
 
     pub fn hole_around(&self, source: f64) -> Option<Range<f64>> {

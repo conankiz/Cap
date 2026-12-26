@@ -149,7 +149,7 @@ impl EditorWindow {
 
         let bounds = self.timeline_scroll.bounds();
         let y = f32::from(position.y - bounds.top());
-        let secs_per_pixel = self.secs_per_pixel(window.viewport_size().width.into());
+        let secs_per_pixel = self.secs_per_pixel(self.timeline_width(window));
         let origin_x = drag.origin_x.unwrap_or(drag.down_x);
         let raw = f64::from(f32::from(position.x) - origin_x) * secs_per_pixel;
         let shift = if snap_disabled {

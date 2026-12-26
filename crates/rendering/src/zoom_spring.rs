@@ -3219,6 +3219,7 @@ mod tests {
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             },
             TimelineSegment {
                 recording_clip: 0,
@@ -3230,6 +3231,7 @@ mod tests {
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             },
         ];
         config.transitions = vec![ClipTransition {
@@ -3741,6 +3743,7 @@ mod tests {
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             }];
             let cursor = CursorEvents {
                 moves: vec![
@@ -4119,6 +4122,7 @@ mod tests {
                 volume: None,
                 hide_cursor: None,
                 voice_eq: None,
+                speed_curve: None,
             });
         }
         project
@@ -4827,6 +4831,7 @@ mod tests {
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             }],
             transitions: vec![],
             zoom_segments: vec![],
@@ -4890,6 +4895,7 @@ mod tests {
                     hide_cursor: None,
                     voice_eq: None,
                     volume: None,
+                    speed_curve: None,
                 },
                 TimelineSegment {
                     recording_clip: 0,
@@ -4901,6 +4907,7 @@ mod tests {
                     hide_cursor: None,
                     voice_eq: None,
                     volume: None,
+                    speed_curve: None,
                 },
             ],
             transitions: vec![ClipTransition {

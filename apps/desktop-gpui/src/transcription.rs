@@ -3055,7 +3055,17 @@ struct SourceToEditedMapping {
     source_start: f64,
     source_end: f64,
     edited_start: f64,
-    timescale: f64,
+    pace: cap_project::ClipPace,
+}
+
+impl SourceToEditedMapping {
+    fn edited_end(&self) -> f64 {
+        self.edited_start + self.pace.time_to(self.source_end - self.source_start)
+    }
+
+    fn source_at(&self, edited: f64) -> f64 {
+        self.source_start + self.pace.footage_after(edited - self.edited_start)
+    }
 }
 
 /// `buildSourceToEditedMappings` (`captions.ts:98-128`), with the recording
@@ -3087,7 +3097,7 @@ fn build_source_to_edited_mappings(
                 source_start: recording_offset + segment.start,
                 source_end: recording_offset + segment.end,
                 edited_start,
-                timescale: segment.timescale,
+                pace: segment.pace(),
             }
         })
         .collect()
@@ -3167,13 +3177,9 @@ fn map_edited_time_to_piece(
             .zip(&timeline.segments)
             .enumerate()
     {
-        let edited_end =
-            mapping.edited_start + (mapping.source_end - mapping.source_start) / mapping.timescale;
+        let edited_end = mapping.edited_end();
         if edited_time >= mapping.edited_start && edited_time <= edited_end {
-            let hit = (
-                mapping.source_start + (edited_time - mapping.edited_start) * mapping.timescale,
-                piece,
-            );
+            let hit = (mapping.source_at(edited_time), piece);
             let tied = recording_clip == Some(segment.recording_clip);
             // A tied caption lives in its clip's held tail; any other reaches
             // a clip only up to its media end.
@@ -3317,8 +3323,7 @@ fn tied_caption_piece(
         })
         .nth(nth)?;
     let holds = timeline.hold_windows();
-    let edited_end =
-        mapping.edited_start + (mapping.source_end - mapping.source_start) / mapping.timescale;
+    let edited_end = mapping.edited_end();
     Some((
         (
             effective_to_output(&holds, mapping.edited_start, false),
@@ -3401,10 +3406,7 @@ pub fn write_caption_edit_to_source(
             );
             let holds = timeline.hold_windows();
             let mapping = &build_source_to_edited_mappings(timeline, recording_durations)[piece];
-            let to_source = |time: f64| {
-                let effective = time - held_time_before(&holds, time);
-                mapping.source_start + (effective - mapping.edited_start) * mapping.timescale
-            };
+            let to_source = |time: f64| mapping.source_at(time - held_time_before(&holds, time));
             // Rounded to f32 inward, so it never crosses the piece's edge
             // and peeks out over the piece beyond.
             let (start, end) = (
@@ -3412,7 +3414,12 @@ pub fn write_caption_edit_to_source(
                 f32_at_or_before(to_source(end)),
             );
             // Clamped to nothing (dragged wholly past its piece), it stays.
-            if f64::from(end - start) / mapping.timescale > MIN_TIED_CAPTION_SECS {
+            if mapping.pace.time_to(f64::from(end) - mapping.source_start)
+                - mapping
+                    .pace
+                    .time_to(f64::from(start) - mapping.source_start)
+                > MIN_TIED_CAPTION_SECS
+            {
                 (source.start, source.end) = (start, end);
             }
         }
@@ -3504,6 +3511,7 @@ pub fn apply_caption_result(
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             }],
             transitions: Vec::new(),
             zoom_segments: Vec::new(),

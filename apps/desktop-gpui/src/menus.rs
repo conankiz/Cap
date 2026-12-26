@@ -680,6 +680,10 @@ fn close_wayland_window(handle: gpui::AnyWindowHandle, cx: &mut App) {
             .ok();
         return;
     }
+    if let Some(timeline) = handle.downcast::<crate::editor_window::TimelineWindow>() {
+        timeline.update(cx, |view, _, cx| view.attach(cx)).ok();
+        return;
+    }
     if let Some(editor) = handle.downcast::<crate::screenshot_editor::ScreenshotEditorWindow>() {
         editor
             .update(cx, |editor, window, cx| {

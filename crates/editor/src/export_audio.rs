@@ -1160,6 +1160,7 @@ mod tests {
             hide_cursor: None,
             voice_eq: None,
             volume: None,
+            speed_curve: None,
         }
     }
 

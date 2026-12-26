@@ -82,6 +82,7 @@ use crate::{
 mod blank_start;
 mod canvas_view;
 mod clip_reorder;
+mod detached_timeline;
 mod enhance;
 mod frame;
 mod frame_image_menu;
@@ -92,6 +93,7 @@ mod quick_tools;
 mod scenes;
 mod shared_rows;
 mod snap;
+mod speed_curve;
 mod style_preset_ui;
 mod timeline_tools;
 mod transitions;
@@ -838,6 +840,7 @@ pub fn preflight(path: &std::path::Path) -> Result<ProjectSummary, String> {
                     hide_cursor: None,
                     voice_eq: None,
                     volume: None,
+                    speed_curve: None,
                 })
                 .collect(),
             // `TimelineConfiguration` has no `Default`, so the eight other
@@ -1344,6 +1347,8 @@ impl Render for PreviewFrameView {
         .into_any_element()
     }
 }
+
+pub(crate) use detached_timeline::TimelineWindow;
 
 #[derive(Clone, Copy)]
 enum EditorSection {
@@ -2095,6 +2100,12 @@ pub struct EditorWindow {
     header: Entity<EditorSectionView>,
     toolbar: Entity<EditorSectionView>,
     transport_controls: Entity<EditorSectionView>,
+    timeline_transport: Entity<EditorSectionView>,
+    detached: Option<detached_timeline::Detached>,
+    /// The window the open menu belongs to while the timeline has its own.
+    menu_window: Option<gpui::WindowId>,
+    main_window: Option<gpui::WindowHandle<Self>>,
+    reattach_checked: bool,
     /// What the transport bar last drew from the playhead: it shows whole
     /// seconds, so most playhead ticks leave it as it is.
     transport_drawn: Cell<Option<TransportClock>>,
@@ -2237,6 +2248,7 @@ pub struct EditorWindow {
     /// regenerates can join that undo step.
     pub(crate) keyboard_refresh_step: Option<usize>,
     clip_speed: Option<ClipSpeedMenu>,
+    speed_curve: Option<speed_curve::SpeedCurvePanel>,
     markers: markers::MarkersState,
     range: timeline_tools::RangeState,
     transition_popover: Option<TransitionPopover>,
@@ -2507,6 +2519,7 @@ fn add_track_tile_progress(delta: f32, index: usize) -> f32 {
     ease_out_back((elapsed / ADD_TRACK_TILE_IN_MS).clamp(0., 1.))
 }
 
+const ADD_TRACK_TRAY_HEIGHT: f32 = 112.;
 const CLIP_MENU_WIDTH: f32 = 300.;
 /// `DEFAULT_CLIP_TRANSITION_DURATION` (`ED/clip-transitions.ts`).
 const DEFAULT_CLIP_TRANSITION_DURATION: f64 = 0.5;
@@ -2551,9 +2564,9 @@ fn transition_clip_keys(
     ])
 }
 const TEXT_MENU_WIDTH: f32 = 250.;
-/// Roughly the menu's laid-out height; only decides which side of its anchor
-/// the card opens on.
-const CLIP_MENU_HEIGHT_ESTIMATE: f32 = 510.;
+/// Roughly the menus' laid-out heights, which decide where their cards open.
+const CLIP_MENU_HEIGHT_ESTIMATE: f32 = 600.;
+const TEXT_MENU_HEIGHT_ESTIMATE: f32 = 320.;
 
 /// The clip settings menu (`ClipSettingsControl`, `TL/ClipTrack.tsx`), opened
 /// from the clip's cog or by right-clicking the clip.
@@ -2563,6 +2576,7 @@ struct ClipSpeedMenu {
     /// Left edge, clamped so the card stays inside the window.
     left: Pixels,
     anchor: ClipMenuAnchor,
+    max_height: Pixels,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2574,30 +2588,37 @@ enum ClipMenuAnchor {
     Below { top: Pixels },
 }
 
+/// Opens above `origin` when a menu `menu_height` tall fits there, else below
+/// it. In a window with room for neither (the timeline's own one) the card
+/// slides over the clip, and scrolls if the window is shorter than it.
 fn clip_menu_placement(
     index: usize,
     origin: Point<Pixels>,
     viewport: gpui::Size<Pixels>,
     menu_width: f32,
+    menu_height: f32,
 ) -> ClipSpeedMenu {
     let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
     let left = px((f32::from(origin.x) - 8.)
         .min(width - menu_width - 12.)
         .max(12.));
     let y = f32::from(origin.y);
-    let room_above = y - 20.;
-    let room_below = height - y - 20.;
-    let anchor = if room_above >= CLIP_MENU_HEIGHT_ESTIMATE || room_above >= room_below {
+    let anchor = if y - 20. >= menu_height {
         ClipMenuAnchor::Above {
             bottom: px(height - y + 8.),
         }
-    } else {
+    } else if height - y - 20. >= menu_height {
         ClipMenuAnchor::Below { top: px(y + 8.) }
+    } else {
+        ClipMenuAnchor::Above {
+            bottom: px((height - y + 8.).min(height - menu_height - 12.).max(12.)),
+        }
     };
     ClipSpeedMenu {
         index,
         left,
         anchor,
+        max_height: px(height - 24.),
     }
 }
 
@@ -2613,7 +2634,7 @@ fn format_clip_speed(speed: f64) -> String {
     if (speed - speed.round()).abs() < 1e-6 {
         format!("{}x", speed.round() as i32)
     } else {
-        format!("{speed}x")
+        format!("{}x", (speed * 100.).round() / 100.)
     }
 }
 
@@ -2808,14 +2829,8 @@ impl EditorWindow {
                 {
                     cx.notify();
                 }
-                let minimap_canceled = this.minimap_drag.take().is_some();
-                this.cancel_clip_body(cx);
-                let lane_reorder_canceled = this.lane_reorder.is_some();
-                if lane_reorder_canceled {
-                    this.cancel_lane_reorder(cx);
-                }
-                if minimap_canceled {
-                    cx.notify();
+                if this.detached.is_none() {
+                    this.cancel_timeline_drags(cx);
                 }
             }
         })
@@ -2953,6 +2968,10 @@ impl EditorWindow {
             let editor = editor.clone();
             move |cx| EditorSectionView::new(&editor, EditorSection::Transport, cx)
         });
+        let timeline_transport = cx.new({
+            let editor = editor.clone();
+            move |cx| EditorSectionView::new(&editor, EditorSection::Transport, cx)
+        });
         let sidebar_view = cx.new({
             let editor = editor.clone();
             move |cx| EditorSectionView::new(&editor, EditorSection::Sidebar, cx)
@@ -3018,6 +3037,11 @@ impl EditorWindow {
             header,
             toolbar,
             transport_controls,
+            timeline_transport,
+            detached: None,
+            menu_window: None,
+            main_window: window.window_handle().downcast::<Self>(),
+            reattach_checked: false,
             transport_drawn: Cell::new(None),
             camera_pictures_drawn: RefCell::new(Vec::new()),
             sidebar_view,
@@ -3080,6 +3104,7 @@ impl EditorWindow {
             keyboard_refresh_pending: false,
             keyboard_refresh_step: None,
             clip_speed: None,
+            speed_curve: None,
             markers: markers_state,
             range: timeline_tools::RangeState::default(),
             transition_popover: None,
@@ -3382,6 +3407,7 @@ impl EditorWindow {
         dismiss_indexed_sidebar_menu(&mut self.sidebar.menu);
         self.text_menu = None;
         self.range.menu = None;
+        self.drop_stale_speed_curve();
         if let Some(popover) = self.transition_popover {
             let still_there = self.project.timeline.as_ref().is_some_and(|timeline| {
                 timeline.effective_transition(popover.index).is_some()
@@ -3882,6 +3908,10 @@ impl EditorWindow {
             segment.start.to_bits().hash(&mut hasher);
             segment.end.to_bits().hash(&mut hasher);
             segment.timescale.to_bits().hash(&mut hasher);
+            for point in segment.speed_curve.iter().flatten() {
+                point.position.to_bits().hash(&mut hasher);
+                point.speed.to_bits().hash(&mut hasher);
+            }
             segment.recording_clip.hash(&mut hasher);
         }
         for transition in &timeline.transitions {
@@ -3910,6 +3940,9 @@ impl EditorWindow {
         let mut config = self.project.clone();
         config.screen_enhancement = self.preview_screen_enhancement();
         self.preview_clip_transition(&mut config);
+        if let Some(timeline) = config.timeline.as_mut() {
+            timeline.apply_speed_curves();
+        }
         instance.project_config.0.send(config).ok();
         if !self.playing {
             let time = self.view.preview_time.unwrap_or(self.playhead).max(0.0);
@@ -4960,7 +4993,7 @@ impl EditorWindow {
     /// reason as every other `CAP_GPUI_AUTO_*` hook: unprivileged synthetic
     /// clicks are dropped.
     pub fn seek_fraction(&mut self, fraction: f64, window: &mut Window, cx: &mut Context<Self>) {
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let x = timeline::content_left()
             + timeline::content_width(viewport_width) * fraction.clamp(0.0, 1.0) as f32;
         let time = self.time_at(x, viewport_width);
@@ -5406,6 +5439,10 @@ impl EditorWindow {
             cx.notify();
             return;
         }
+        if event.keystroke.key.as_str() == "escape" && self.close_speed_curve(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.transition_popover.is_some() && event.keystroke.key.as_str() == "escape" {
             self.transition_popover = None;
             cx.stop_propagation();
@@ -5710,7 +5747,7 @@ impl EditorWindow {
             return;
         }
         cx.stop_propagation();
-        let (left, width) = timeline::minimap_bounds(f32::from(window.viewport_size().width));
+        let (left, width) = timeline::minimap_bounds(self.timeline_width(window));
         let total = self.total_duration();
         self.minimap_drag = timeline::MinimapDrag::begin(
             f32::from(event.position.x),
@@ -5795,7 +5832,7 @@ impl EditorWindow {
             } else {
                 delta_y
             };
-            let viewport_width: f32 = window.viewport_size().width.into();
+            let viewport_width = self.timeline_width(window);
             let content_width = timeline::content_width(viewport_width);
             // A mouse notch is one to three lines of about 26 px, which crawls
             // across a wide timeline, so each line steps a share of the view.
@@ -6015,7 +6052,7 @@ impl EditorWindow {
         if self.playing || self.drag.is_some() || self.minimap_drag.is_some() {
             return;
         }
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         self.clear_timeline_preview(cx);
         let next = timeline::preview_time_from_x(x, viewport_width, self.view.transform);
         if next != self.view.pointer_time {
@@ -6069,6 +6106,7 @@ impl EditorWindow {
     fn invalidate_transport_clock(&mut self, cx: &mut Context<Self>) {
         if self.transport_drawn.get() != Some(self.transport_clock()) {
             self.transport_controls.update(cx, |_, cx| cx.notify());
+            self.timeline_transport.update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -6137,7 +6175,7 @@ impl EditorWindow {
             self.place_marker_at_x(f32::from(event.position.x), window, cx);
             return;
         }
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let time = self.time_at(f32::from(event.position.x), viewport_width);
         self.range.menu = None;
         if ruler {
@@ -6169,7 +6207,7 @@ impl EditorWindow {
         // The source clamps the pointer to the content edges while scrubbing
         // (`beginRulerScrub`'s `contentEdges`), so a drag past either end
         // parks the playhead there instead of doing nothing.
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let left = timeline::content_left();
         let right = left + timeline::content_width(viewport_width);
         let x = f32::from(event.position.x).clamp(left, right);
@@ -6439,7 +6477,7 @@ impl EditorWindow {
             self.clip_anim = None;
             self.clip_anim_generation += 1;
         }
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let secs_per_pixel = self.secs_per_pixel(viewport_width);
         let x = self.content_x(f32::from(event.position.x));
         let position = self.view.transform.position;
@@ -7199,7 +7237,7 @@ impl EditorWindow {
         };
         let drag = *drag;
 
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let secs_per_pixel = self.secs_per_pixel(viewport_width);
         let delta = (x - origin_x) as f64 * secs_per_pixel;
 
@@ -8378,7 +8416,7 @@ impl EditorWindow {
         if !edits::ensure_timeline(&mut self.project, &self.clip_display_durations) {
             return;
         }
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let secs_per_pixel = self.secs_per_pixel(viewport_width);
         let total = self.total_duration();
         let length = (1.0_f64).max(secs_per_pixel * 80.);
@@ -8837,7 +8875,7 @@ impl EditorWindow {
             return;
         }
         let window_x = f32::from(event.position.x);
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let secs_per_pixel = self.secs_per_pixel(viewport_width);
         let x = self.content_x(window_x);
         let position = self.view.transform.position;
@@ -8990,6 +9028,9 @@ impl EditorWindow {
     /// them in reverse and refuses to empty itself, and the scene track's
     /// action takes one index at a time for the same reason.
     pub(crate) fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.delete_curve_point(window, cx) {
+            return;
+        }
         if let Some(popover) = self.transition_popover.take() {
             self.set_clip_transition(popover.index, None, window, cx);
             cx.notify();
@@ -10307,8 +10348,7 @@ impl EditorWindow {
         // The header strip is the first thing inside the timeline card, whose
         // geometry is fixed from the window's bottom edge, so the ruler's
         // baseline is a constant offset from the bottom-left corner.
-        let timeline_height = self
-            .clamp_timeline_height(self.preferred_timeline_height(), f32::from(viewport.height));
+        let timeline_height = self.timeline_card_height(window).unwrap_or_default();
         let header_bottom = f32::from(viewport.height) - timeline_height
             + TIMELINE_CARD_BORDER
             + TIMELINE_TOP_PADDING
@@ -10319,7 +10359,10 @@ impl EditorWindow {
                 + TIMELINE_CARD_BORDER
                 + TIMELINE_PADDING
                 + TRACK_GUTTER),
-            bottom: px(f32::from(viewport.height) - header_bottom),
+            // In the timeline's own window the tray is taller than what is
+            // above the lanes, so it comes down over them.
+            bottom: px((f32::from(viewport.height) - header_bottom)
+                .min(f32::from(viewport.height) - ADD_TRACK_TRAY_HEIGHT - 6.)),
             generation: self.add_track_opens,
             hovered: None,
         });
@@ -10870,7 +10913,7 @@ impl EditorWindow {
         let Some(timeline) = self.project.timeline.as_ref() else {
             return;
         };
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let secs_per_pixel = self.secs_per_pixel(viewport_width);
         let total = self.total_duration();
         let length = (1.0_f64).max(secs_per_pixel * 80.);
@@ -11422,13 +11465,20 @@ impl EditorWindow {
         let focus = self.focus_handle_for_menu();
         window.focus(&focus, cx);
         self.text_menu = None;
-        let menu = clip_menu_placement(index, origin, window.viewport_size(), CLIP_MENU_WIDTH);
+        let menu = clip_menu_placement(
+            index,
+            origin,
+            window.viewport_size(),
+            CLIP_MENU_WIDTH,
+            CLIP_MENU_HEIGHT_ESTIMATE,
+        );
         tracing::info!(
             index,
             left = f32::from(menu.left),
             anchor = ?menu.anchor,
             "clip menu opened"
         );
+        self.close_speed_curve(window, cx);
         self.clip_speed = Some(menu);
         cx.notify();
     }
@@ -11544,7 +11594,7 @@ impl EditorWindow {
         if self.split_mode || self.transport.is_none() {
             return;
         }
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let secs_per_pixel = self.secs_per_pixel(viewport_width);
         let x = self.content_x(f32::from(event.position.x));
         let (TrackRow { kind, .. }, hit) = self.row_hit(TrackRow { kind, lane }, x, secs_per_pixel);
@@ -11596,7 +11646,13 @@ impl EditorWindow {
         self.text_menu = Some(OpenTextMenu {
             index,
             indices,
-            placement: clip_menu_placement(index, origin, window.viewport_size(), TEXT_MENU_WIDTH),
+            placement: clip_menu_placement(
+                index,
+                origin,
+                window.viewport_size(),
+                TEXT_MENU_WIDTH,
+                TEXT_MENU_HEIGHT_ESTIMATE,
+            ),
         });
         cx.notify();
     }
@@ -12083,7 +12139,8 @@ impl EditorWindow {
         let voice_eq_active = segment.active_voice_eq().is_some();
         let voice_eq_summary = crate::editor_voice_eq::voice_eq_summary(segment);
         let has_microphone = self.summary().is_some_and(|summary| summary.has_microphone);
-        let normal_speed = (timescale - 1.0).abs() < f64::EPSILON;
+        let curved = segment.speed_curve.is_some();
+        let normal_speed = !curved && (timescale - 1.0).abs() < f64::EPSILON;
         let title = match self.timeline.clips.get(index).map(|clip| &clip.detail) {
             Some(timeline::SegmentDetail::Clip { name, .. }) => name.clone(),
             _ => SharedString::from(crate::editor_clips::display_name(&timeline.segments, index)),
@@ -12175,6 +12232,8 @@ impl EditorWindow {
             .absolute()
             .left(menu.left)
             .w(px(CLIP_MENU_WIDTH))
+            .max_h(menu.max_height)
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -12228,7 +12287,7 @@ impl EditorWindow {
                     .flex_col()
                     .gap(px(4.))
                     .child(chip_row().children(speeds.into_iter().map(|speed| {
-                        let selected = (timescale - speed).abs() < 1e-6;
+                        let selected = !curved && (timescale - speed).abs() < 1e-6;
                         chip(
                             SharedString::from(format!("clip-speed-{speed}")),
                             selected,
@@ -12239,7 +12298,27 @@ impl EditorWindow {
                                 this.set_clip_timescale(index, speed, window, cx);
                             },
                         ))
-                    }))),
+                    })))
+                    .child(
+                        clip_menu_row(
+                            &theme,
+                            "clip-menu-speed-curve",
+                            "icons/ease-curve.svg",
+                            tr::editor::window::speed_curve::title(),
+                            if curved {
+                                ClipMenuTrailing::Value(tr::editor::window::speed_curve::on())
+                            } else {
+                                ClipMenuTrailing::None
+                            },
+                            true,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.open_speed_curve(menu, window, cx);
+                            },
+                        )),
+                    ),
             )
             .child(divider())
             .child(
@@ -14280,7 +14359,14 @@ impl EditorWindow {
         self.transport_drawn.set(Some(self.transport_clock()));
         let theme = self.theme;
         let editor = theme.editor;
-        let player_width = self.player_width(f32::from(window.viewport_size().width));
+        let viewport_width = f32::from(window.viewport_size().width);
+        let own_window = self.in_timeline_window(window);
+        let tools = own_window || self.detached.is_none();
+        let player_width = if own_window {
+            viewport_width - 16.
+        } else {
+            self.player_width(viewport_width)
+        };
         let compact = player_width < 760.;
         let narrow = player_width < 620.;
         let total = self.total_duration();
@@ -14384,13 +14470,15 @@ impl EditorWindow {
                             .children((!compact).then(|| {
                                 self.history_button("transport-redo", "icons/redo.svg", false, cx)
                             }))
-                            .child(self.zoom_button(
-                                "transport-zoom-out",
-                                "icons/zoom-out.svg",
-                                1.1,
-                                cx,
-                            ))
-                            .children((!compact).then(|| {
+                            .children(tools.then(|| {
+                                self.zoom_button(
+                                    "transport-zoom-out",
+                                    "icons/zoom-out.svg",
+                                    1.1,
+                                    cx,
+                                )
+                            }))
+                            .children((!compact && tools).then(|| {
                                 ui::Slider::new(
                                     "timeline-zoom",
                                     self.view.transform.slider_fraction(total),
@@ -14406,13 +14494,15 @@ impl EditorWindow {
                                     },
                                 ))
                             }))
-                            .child(self.zoom_button(
-                                "transport-zoom-in",
-                                "icons/zoom-in.svg",
-                                1. / 1.1,
-                                cx,
-                            ))
-                            .child(self.render_fit_button(cx)),
+                            .children(tools.then(|| {
+                                self.zoom_button(
+                                    "transport-zoom-in",
+                                    "icons/zoom-in.svg",
+                                    1. / 1.1,
+                                    cx,
+                                )
+                            }))
+                            .children(tools.then(|| self.render_fit_button(cx))),
                     ),
             )
             .child(
@@ -14487,10 +14577,14 @@ impl EditorWindow {
                     .gap(px(2.))
                     .justify_end()
                     .items_center()
-                    .child(self.render_tool_switch(compact, cx))
+                    .children(tools.then(|| self.render_tool_switch(compact, cx)))
                     .child(div().w(px(2.)))
-                    .child(self.render_marker_list_button(compact, cx))
-                    .child(self.render_properties_button(compact, window, cx)),
+                    .children(tools.then(|| self.render_marker_list_button(compact, cx)))
+                    .child(self.render_detach_button(compact, cx))
+                    .children((!own_window).then(|| {
+                        let short = compact || (tools && player_width < 880.);
+                        self.render_properties_button(short, window, cx)
+                    })),
             )
     }
 
@@ -15955,7 +16049,7 @@ impl Render for EditorWindow {
                 None => self
                     .view
                     .transform
-                    .fit_on_mount(timeline::content_width(viewport_width), total),
+                    .fit_on_mount(timeline::content_width(self.timeline_width(window)), total),
             }
         }
 
@@ -15973,24 +16067,8 @@ impl Render for EditorWindow {
         }
 
         self.settle_timeline_playhead();
-
-        let timeline_drag_cursor = self
-            .drag
-            .map(|drag| match drag.kind {
-                DragKind::Move { .. } => gpui::CursorStyle::ClosedHand,
-                DragKind::ClipBody(body) => body.cursor(),
-                DragKind::TrimStart { .. }
-                | DragKind::TrimEnd { .. }
-                | DragKind::ClipTrimStart { .. }
-                | DragKind::ClipTrimEnd { .. }
-                | DragKind::TransitionDuration { .. } => gpui::CursorStyle::ResizeLeftRight,
-                DragKind::CreateZoom { .. } => gpui::CursorStyle::Arrow,
-            })
-            .or(self
-                .lane_reorder
-                .filter(|reorder| reorder.dragging)
-                .map(|_| gpui::CursorStyle::ClosedHand))
-            .or((self.scrub == Some(Scrub::Ruler)).then_some(gpui::CursorStyle::ResizeLeftRight));
+        self.reattach_after_reload(window, cx);
+        let menus = self.owns_menus(window);
 
         div()
             .size_full()
@@ -16003,6 +16081,7 @@ impl Render for EditorWindow {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::capture_playback_key))
             .on_key_down(cx.listener(Self::on_key))
+            .capture_any_mouse_down(cx.listener(Self::menu_window_pressed))
             .map(|root| self.with_timeline_actions(root, cx))
             .map(|root| self.with_drop_target(root, cx))
             // Only the cropper needs key-*up*: its nudge loop runs until every
@@ -16010,19 +16089,8 @@ impl Render for EditorWindow {
             .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _window, cx| {
                 this.crop_key_up(event, cx);
             }))
-            // A drag continues while the pointer is anywhere -- including
-            // *outside the window*, which is what `createEventListenerMap(
-            // window, {mousemove, mouseup})` gives the source
-            // (`TL/index.tsx:938-955`). gpui element listeners are
-            // hitbox-gated, so a release past the window edge would never
-            // land and the drag would stay armed; window-level listeners are
-            // not gated, and macOS keeps routing drag events to the mouse-down
-            // window wherever the pointer is.
-            // A fast drag can finish before the next frame, so its listeners
-            // must already exist when the mouse-down arms it.
+            .child(self.timeline_drag_listeners(cx))
             .child({
-                let move_editor = cx.entity().downgrade();
-                let up_editor = cx.entity().downgrade();
                 let hover_editor = cx.entity().downgrade();
                 let exit_editor = cx.entity().downgrade();
                 gpui::canvas(
@@ -16052,98 +16120,6 @@ impl Render for EditorWindow {
                                     })
                                     .ok();
                             }
-                        });
-                        let editor = move_editor.clone();
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                            if phase != gpui::DispatchPhase::Bubble {
-                                return;
-                            }
-                            let event = event.clone();
-                            editor
-                                .update(cx, |this, cx| {
-                                    if this.mask_drag.is_some() {
-                                        this.move_mask_drag(&event, cx);
-                                        return;
-                                    }
-                                    if this.scrub.is_none()
-                                        && this.drag.is_none()
-                                        && this.lane_reorder.is_none()
-                                        && this.minimap_drag.is_none()
-                                        && this.markers.drag.is_none()
-                                    {
-                                        return;
-                                    }
-                                    if !event.dragging() {
-                                        // The release happened somewhere the
-                                        // window never heard about (another
-                                        // app, a system gesture): settle the
-                                        // drag at its last state.
-                                        this.marker_drag_up(window, cx);
-                                        this.window_mouse_up(cx);
-                                        this.cancel_clip_body(cx);
-                                        this.drag_mouse_up(window, cx);
-                                        this.cancel_lane_reorder(cx);
-                                        if this.minimap_drag.take().is_some() {
-                                            cx.notify();
-                                        }
-                                        return;
-                                    }
-                                    if this.lane_reorder.is_some() {
-                                        this.update_lane_reorder(event.position, window, cx);
-                                        return;
-                                    }
-                                    if this.markers.drag.is_some() {
-                                        this.marker_drag_move(
-                                            f32::from(event.position.x),
-                                            window,
-                                            cx,
-                                        );
-                                        return;
-                                    }
-                                    if let Some(drag) = this.minimap_drag {
-                                        this.view.transform = drag.update(
-                                            f32::from(event.position.x),
-                                            this.total_duration(),
-                                        );
-                                        this.view.preview_time = None;
-                                        cx.notify();
-                                        return;
-                                    }
-                                    this.move_timeline_pointer(&event, window, cx);
-                                })
-                                .ok();
-                        });
-                        let editor = up_editor.clone();
-                        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                            if phase != gpui::DispatchPhase::Bubble
-                                || event.button != MouseButton::Left
-                            {
-                                return;
-                            }
-                            editor
-                                .update(cx, |this, cx| {
-                                    if this.mask_drag.is_some() {
-                                        this.finish_mask_drag(event.position, window, cx);
-                                        return;
-                                    }
-                                    if this.scrub.is_none()
-                                        && this.drag.is_none()
-                                        && this.lane_reorder.is_none()
-                                        && this.minimap_drag.is_none()
-                                        && this.markers.drag.is_none()
-                                    {
-                                        return;
-                                    }
-                                    this.marker_drag_up(window, cx);
-                                    this.window_mouse_up(cx);
-                                    this.release_timeline_pointer(event, window, cx);
-                                    this.finish_lane_reorder(window, cx);
-                                    if this.minimap_drag.take().is_some() {
-                                        this.note_transform("minimap", None);
-                                        cx.notify();
-                                    }
-                                })
-                                .ok();
                         });
                     },
                 )
@@ -16212,34 +16188,14 @@ impl Render for EditorWindow {
                             // The timeline card: the wrapper is owned here so
                             // `render_timeline` keeps laying out inside a plain
                             // box.
-                            .child(
+                            .children(self.detached.is_none().then(|| {
                                 div()
                                     .relative()
                                     .flex_none()
                                     .w_full()
                                     .px(px(8.))
                                     .h(px(layout.timeline_height))
-                                    .child(
-                                        div()
-                                            .size_full()
-                                            // Invisible, but kept: the timeline's
-                                            // hit-testing still offsets by
-                                            // `TIMELINE_CARD_BORDER`.
-                                            .border_1()
-                                            .border_color(gpui::transparent_black())
-                                            .rounded(px(8.))
-                                            .bg(gpui::rgb(timeline::track_color::SURFACE))
-                                            .overflow_hidden()
-                                            .child(self.timeline_rows_element(cx))
-                                            .child(
-                                                div()
-                                                    .absolute()
-                                                    .top_0()
-                                                    .left_0()
-                                                    .size_full()
-                                                    .child(self.timeline_overlay_element(cx)),
-                                            ),
-                                    )
+                                    .child(self.render_timeline_card(cx))
                                     // The grip rides the gap between the two
                                     // cards rather than taking a strip of the
                                     // player card for itself.
@@ -16290,21 +16246,11 @@ impl Render for EditorWindow {
                                                         this.bg(Hsla::from(theme.editor.text_3))
                                                     }),
                                             ),
-                                    ),
-                            ),
+                                    )
+                            })),
                     ),
             )
-            // The zoom slider's window-wide drag layer, painted last so it is
-            // over everything -- the same shape the settings window's sliders
-            // use, because gpui has no pointer capture and a 96px row would
-            // otherwise lose the drag the moment the pointer left it.
-            .children(timeline_drag_cursor.map(|cursor| {
-                div()
-                    .id("timeline-active-drag-cursor")
-                    .absolute()
-                    .inset_0()
-                    .cursor(cursor)
-            }))
+            .children(self.timeline_drag_cursor_layer())
             .children(self.timeline_resize.is_some().then(|| {
                 ui::Slider::drag_layer(
                     "timeline-height-drag",
@@ -16340,30 +16286,7 @@ impl Render for EditorWindow {
             }))
             .children(self.render_drop_line(window, cx))
             .children(self.canvas_pan_layer(cx))
-            .children(self.zoom_slider_drag.then(|| {
-                ui::Slider::drag_layer(
-                    "timeline-zoom-drag",
-                    cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                        this.apply_zoom_slider(event.position, window, cx);
-                    }),
-                    cx.listener(|this, _: &MouseUpEvent, _window, cx| {
-                        this.zoom_slider_drag = false;
-                        cx.notify();
-                    }),
-                )
-            }))
-            .children(self.minimap_drag.map(|drag| {
-                div()
-                    .id("timeline-minimap-drag")
-                    .absolute()
-                    .inset_0()
-                    .cursor(match drag.kind {
-                        timeline::MinimapDragKind::Move => gpui::CursorStyle::ClosedHand,
-                        timeline::MinimapDragKind::Left | timeline::MinimapDragKind::Right => {
-                            gpui::CursorStyle::ResizeLeftRight
-                        }
-                    })
-            }))
+            .children(self.timeline_drag_layers(cx))
             // The `PositionPad`s use it too: `createEventListenerMap(window,
             // {mousemove, mouseup})` is exactly what the pad's own press
             // installs (`ConfigSidebar.tsx:6264-6271`), and its release is
@@ -16447,14 +16370,15 @@ impl Render for EditorWindow {
                 }),
             )
             .children(self.with_style_controls(|this| this.render_sidebar_menu(cx)))
-            .children(self.render_toolbar_menu(cx))
-            .children(self.render_text_menu(cx))
+            .children(menus.then(|| self.render_toolbar_menu(cx)).flatten())
+            .children(menus.then(|| self.render_text_menu(cx)).flatten())
             .children(self.render_frame_controls(window, cx))
-            .children(self.render_add_track_popover(cx))
+            .children(menus.then(|| self.render_add_track_popover(cx)).flatten())
             .children(self.render_shape_tool_popover(cx))
-            .children(self.render_clip_speed_popover(cx))
-            .children(self.render_timeline_menu(cx))
-            .children(self.render_transition_popover(cx))
+            .children(menus.then(|| self.render_clip_speed_popover(cx)).flatten())
+            .children(menus.then(|| self.render_speed_curve(cx)).flatten())
+            .children(menus.then(|| self.render_timeline_menu(cx)).flatten())
+            .children(menus.then(|| self.render_transition_popover(cx)).flatten())
             // The config sidebar's sliders take the same layer, for the same
             // reason -- and its release is what closes the undo bracket, so a
             // drag that ends outside the 32px row still records exactly one
@@ -16473,13 +16397,20 @@ impl Render for EditorWindow {
             .children(self.with_style_controls(|this| this.render_color_picker_popover(cx)))
             .children(self.render_presets_menu(cx))
             .children(self.render_style_presets_menu(cx))
-            .children(self.render_preset_dialog(cx))
-            .children(self.render_marker_overlays(window, cx))
+            .children(menus.then(|| self.render_preset_dialog(cx)).flatten())
+            .children(
+                menus
+                    .then(|| self.render_marker_overlays(window, cx))
+                    .into_iter()
+                    .flatten(),
+            )
             .children(self.render_enhance_card())
             // The clips overlays: import menu, record modal, and the card
             // drag's window-wide layer with its floating ghost.
             .children(self.render_clips_overlays(cx))
-            .children(self.render_voiceover(layout.timeline_height, cx))
+            .children(
+                self.render_voiceover(self.timeline_card_height(window).unwrap_or_default(), cx),
+            )
             // Crop mode is a modal: it goes over everything, including the
             // menu above.
             .children(self.render_crop_dialog(cx))
@@ -18419,6 +18350,7 @@ mod tests {
                     hide_cursor: None,
                     voice_eq: None,
                     volume: None,
+                    speed_curve: None,
                 }],
                 transitions: Vec::new(),
                 zoom_segments: Vec::new(),
@@ -18771,6 +18703,7 @@ mod tests {
                         hide_cursor: None,
                         voice_eq: None,
                         volume: None,
+                        speed_curve: None,
                     },
                     cap_project::TimelineSegment {
                         recording_clip: 0,
@@ -18782,6 +18715,7 @@ mod tests {
                         hide_cursor: None,
                         voice_eq: None,
                         volume: None,
+                        speed_curve: None,
                     },
                 ],
                 transitions: Vec::new(),

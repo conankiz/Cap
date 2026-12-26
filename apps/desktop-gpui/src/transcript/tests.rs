@@ -2784,7 +2784,7 @@ fn source_lookup_matches_linear_scan_for_random_mappings_and_holds() {
                 source_start,
                 source_end,
                 effective_start: effective,
-                timescale,
+                pace: cap_project::ClipPace::constant(timescale),
             });
             effective += len / timescale + 0.01;
         }
@@ -2852,9 +2852,7 @@ fn hold_prefix_lookups_match_reference() {
             .partition_point(|mapping| mapping.effective_start <= effective)
             .checked_sub(1)?;
         let mapping = &mappings[index];
-        (effective <= mapping.effective_end() + 1e-9).then_some(
-            mapping.source_start + (effective - mapping.effective_start) * mapping.timescale,
-        )
+        (effective <= mapping.effective_end() + 1e-9).then_some(mapping.source_at(effective))
     }
 
     let mut state: u64 = 0x0fed_cba9_8765_4321;
@@ -2875,7 +2873,7 @@ fn hold_prefix_lookups_match_reference() {
                 source_start: segment as f64 * 10.0 + next(),
                 source_end: segment as f64 * 10.0 + 5.0 + next(),
                 effective_start: effective,
-                timescale: 0.5 + next() * 2.0,
+                pace: cap_project::ClipPace::constant(0.5 + next() * 2.0),
             });
             effective += len + 0.05;
         }

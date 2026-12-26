@@ -909,6 +909,7 @@ mod fixture {
                     hide_cursor: None,
                     voice_eq: None,
                     volume: None,
+                    speed_curve: None,
                 }],
                 transitions: Vec::new(),
                 zoom_segments: Vec::new(),

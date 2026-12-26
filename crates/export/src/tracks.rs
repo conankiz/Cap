@@ -425,6 +425,10 @@ pub(crate) fn prepare_timeline(
         &cap_project::late_audio_trim_limits(studio_meta, &recording_durations),
     );
 
+    if let Some(timeline) = project.timeline.as_mut() {
+        timeline.apply_speed_curves();
+    }
+
     Ok(PreparedTimeline {
         recording_meta,
         project,

@@ -26,6 +26,8 @@ const FORMATTED: &[&str] = &[
     "editor.timeline.track.numbered",
     "editor.library.delete_confirm",
     "editor.library.editing",
+    "editor.library.exported",
+    "editor.library.imported",
     "editor.library.importing_video",
     "editor.library.saved",
     "editor.window.frame_image.capture_name",
@@ -44,6 +46,9 @@ const FORMATTED: &[&str] = &[
     "editor.transcript.skipped_transition",
     "editor.transcript.words",
     "editor.window.clip_menu.transition_seconds",
+    "editor.window.speed_curve.average",
+    "editor.window.speed_curve.point",
+    "editor.window.detach.title",
     "editor.markers.default_name",
     "editor.markers.hidden",
     "editor.markers.stack",
@@ -198,6 +203,21 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
             "My Library couldn't be updated",
         ),
         (tr::editor::library::rename(), "Rename"),
+        (tr::editor::library::export(), "Export library…"),
+        (
+            tr::editor::library::export_failed(),
+            "The library couldn't be exported",
+        ),
+        (tr::editor::library::import(), "Import library…"),
+        (
+            tr::editor::library::import_failed(),
+            "This file isn't a library exported from Cap",
+        ),
+        (
+            tr::editor::library::import_nothing(),
+            "This library already has everything in that file",
+        ),
+        (tr::editor::library::rename_library(), "Rename library"),
         (tr::editor::library::save(), "Save"),
         (tr::editor::library::save_changes(), "Save changes"),
         (tr::editor::library::save_to(), "Save to My Library"),
@@ -1121,6 +1141,15 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         (tr::editor::window::canvas::hand(), "Move the view"),
         (tr::editor::window::canvas::zoom(), "Canvas zoom"),
         (tr::editor::window::properties::hide(), "Hide properties"),
+        (tr::editor::window::detach::attach(), "Attach timeline"),
+        (
+            tr::editor::window::detach::attach_hint(),
+            "Put the timeline back in the editor window",
+        ),
+        (
+            tr::editor::window::detach::detach(),
+            "Detach timeline into its own window",
+        ),
         (tr::editor::window::properties::label(), "Properties"),
         (tr::editor::window::properties::show(), "Show properties"),
         (
@@ -1358,6 +1387,20 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
             "Move the playhead into this clip",
         ),
         (tr::editor::window::clip_menu::volume(), "Volume"),
+        (tr::editor::window::speed_curve::bullet(), "Bullet"),
+        (tr::editor::window::speed_curve::flash_in(), "Flash in"),
+        (tr::editor::window::speed_curve::flash_out(), "Flash out"),
+        (tr::editor::window::speed_curve::flat(), "Flat"),
+        (tr::editor::window::speed_curve::hero(), "Hero"),
+        (
+            tr::editor::window::speed_curve::hint(),
+            "Drag a point up to speed up, down to slow down. Click the line to add a point, double-click a point to remove it.",
+        ),
+        (tr::editor::window::speed_curve::jump_cut(), "Jump cut"),
+        (tr::editor::window::speed_curve::montage(), "Montage"),
+        (tr::editor::window::speed_curve::on(), "On"),
+        (tr::editor::window::speed_curve::reset(), "Reset"),
+        (tr::editor::window::speed_curve::title(), "Speed curve"),
         (tr::editor::window::crop(), "Crop"),
         (tr::editor::window::crop_tooltip(), "Crop video"),
         (tr::editor::window::frame::add_tooltip(), "Add a frame"),
@@ -2066,6 +2109,11 @@ fn editor_shell_messages_format_like_the_code_they_replaced() {
     let path = std::path::Path::new("/tmp/Demo.cap");
     let message = "Source Cap project is still recording".to_string();
 
+    assert_eq!(
+        tr::editor::window::speed_curve::average("1.8x"),
+        "Average 1.8x"
+    );
+    assert_eq!(tr::editor::window::speed_curve::point("2x"), "Point 2x");
     for seconds in [0.25, 0.5, 1.0] {
         assert_eq!(
             tr::editor::window::clip_menu::transition_seconds(seconds),

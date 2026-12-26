@@ -158,6 +158,11 @@ fn marker_name(marker: &TimelineMarker, ordinal: usize) -> SharedString {
 }
 
 impl MarkersState {
+    pub(super) fn close_popovers(&mut self) {
+        self.list = None;
+        self.editor = None;
+    }
+
     pub(super) fn new(
         window: &mut Window,
         cx: &mut Context<EditorWindow>,
@@ -276,7 +281,7 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let time = marker_press_time(
             x,
             viewport_width,
@@ -472,7 +477,7 @@ impl EditorWindow {
             return;
         };
         if markers.len() > 1 {
-            let viewport_width: f32 = window.viewport_size().width.into();
+            let viewport_width = self.timeline_width(window);
             let times: Vec<f64> = markers.iter().map(|marker| marker.time).collect();
             let id = self.project.markers[first.index].id.clone();
             self.select_marker(Some(id), cx);
@@ -532,7 +537,7 @@ impl EditorWindow {
         if !drag.moved && (x - drag.press_x).abs() < MARKER_DRAG_PX {
             return;
         }
-        let viewport_width: f32 = window.viewport_size().width.into();
+        let viewport_width = self.timeline_width(window);
         let total = self.total_duration();
         let secs_per_pixel = self
             .view
@@ -1069,6 +1074,7 @@ impl EditorWindow {
         let left = (f32::from(anchor.x) - MARKER_LIST_WIDTH / 2.)
             .min(f32::from(viewport.width) - MARKER_LIST_WIDTH - MARKER_POPOVER_MARGIN)
             .max(MARKER_POPOVER_MARGIN);
+        let opens_up = f32::from(anchor.y) > f32::from(viewport.height) / 2.;
         let bottom =
             (f32::from(viewport.height) - f32::from(anchor.y) + 18.).max(MARKER_POPOVER_MARGIN);
         let placed = &self.markers.placed;
@@ -1289,7 +1295,13 @@ impl EditorWindow {
             .child(
                 self.popover_card(MARKER_LIST_WIDTH)
                     .left(px(left))
-                    .bottom(px(bottom))
+                    .map(|card| {
+                        if opens_up {
+                            card.bottom(px(bottom))
+                        } else {
+                            card.top(px(f32::from(anchor.y) + 18.))
+                        }
+                    })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(header)
                     .child(body)

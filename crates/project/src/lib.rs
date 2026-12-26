@@ -13,6 +13,7 @@ pub mod keyboard;
 mod late_audio;
 mod meta;
 mod shapes;
+mod speed_curve;
 
 pub use animated_gradient::*;
 pub use audio_visuals::*;
@@ -31,6 +32,7 @@ pub use keyboard::*;
 pub use late_audio::{late_audio_trim_limits, migrate_late_audio_alignment};
 pub use meta::*;
 pub use shapes::*;
+pub use speed_curve::*;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;

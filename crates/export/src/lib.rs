@@ -240,6 +240,9 @@ impl ExporterBuilder {
                 .map(|segment| segment.display.duration)
                 .collect::<Vec<_>>(),
         );
+        if let Some(timeline) = project_config.timeline.as_mut() {
+            timeline.apply_speed_curves();
+        }
 
         let duration =
             cap_rendering::get_duration(&recordings, &recording_meta, studio_meta, &project_config);
@@ -426,6 +429,7 @@ pub fn synthesize_default_timeline(
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             })
         })
         .collect();

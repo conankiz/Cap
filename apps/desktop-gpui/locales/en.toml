@@ -2623,9 +2623,17 @@ delete_confirm = { text = "Delete \"{name}\" from My Library? Projects that alre
 edit = "Edit item"
 editing = { text = "Editing \"{name}\" from My Library", context = "{name} is the item or file name." }
 empty_title = "My Library is empty"
+export = "Export library…"
+export_failed = "The library couldn't be exported"
+exported = { text = "Library saved as {name}", context = "{name} is the item or file name." }
 failed = "My Library couldn't be updated"
+import = "Import library…"
+import_failed = "This file isn't a library exported from Cap"
+import_nothing = "This library already has everything in that file"
+imported = { text = "Library imported: {added} added, {updated} updated", context = "{added} and {updated} are numbers of library items." }
 importing_video = { text = "Adding {name} to the timeline. This can take a moment.", context = "{name} is the item or file name." }
 rename = "Rename"
+rename_library = "Rename library"
 save = "Save"
 save_changes = "Save changes"
 save_to = "Save to My Library"
@@ -3576,6 +3584,12 @@ fit = "Fit"
 hand = "Move the view"
 zoom = "Canvas zoom"
 
+[editor.window.detach]
+attach = "Attach timeline"
+attach_hint = "Put the timeline back in the editor window"
+detach = "Detach timeline into its own window"
+title = { text = "{name} · Timeline", context = "{name} is the project name. Title of the window that holds the timeline." }
+
 [editor.window.properties]
 hide = "Hide properties"
 label = "Properties"
@@ -3754,6 +3768,21 @@ half = { text = "Half", context = "Preview quality option." }
 label = { text = "Preview quality", context = "Label in front of the preview quality picker (Full, Half, Quarter)." }
 quarter = { text = "Quarter", context = "Preview quality option." }
 tooltip = "How sharp the preview draws while you edit. It never changes your export."
+
+[editor.window.speed_curve]
+average = { text = "Average {speed}", context = "Under the speed curve; {speed} is the clip's average speed, such as 1.8x." }
+bullet = { text = "Bullet", context = "Speed curve preset, as in \"bullet time\": fast, a slow moment in the middle, fast." }
+flash_in = { text = "Flash in", context = "Speed curve preset: starts very fast and settles to normal speed." }
+flash_out = { text = "Flash out", context = "Speed curve preset: normal speed, then very fast to the end." }
+flat = { text = "Flat", context = "Speed curve preset: a level line at normal speed, ready to be dragged." }
+hero = { text = "Hero", context = "Speed curve preset: fast, slow while the hero is on screen, fast." }
+hint = "Drag a point up to speed up, down to slow down. Click the line to add a point, double-click a point to remove it."
+jump_cut = { text = "Jump cut", context = "Speed curve preset: slow, a very fast jump in the middle, slow." }
+montage = { text = "Montage", context = "Speed curve preset that changes pace several times." }
+on = { text = "On", context = "Right of the Speed curve row in the clip menu: this clip has a speed curve." }
+point = { text = "Point {speed}", context = "{speed} is the speed at the chosen point of the curve, such as 2.5x." }
+reset = { text = "Reset", context = "Button that removes the speed curve; the clip plays at normal speed again." }
+title = { text = "Speed curve", context = "Clip menu row, and heading of the panel where the clip's speed is drawn as a curve." }
 
 [editor.window.text_menu]
 copy_style = "Copy style"

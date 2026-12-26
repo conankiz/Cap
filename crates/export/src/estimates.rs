@@ -181,6 +181,9 @@ async fn estimate(
             .map(|segment| segment.display.duration)
             .collect::<Vec<_>>(),
     );
+    if let Some(timeline) = project.timeline.as_mut() {
+        timeline.apply_speed_curves();
+    }
     let duration = project
         .timeline
         .as_ref()

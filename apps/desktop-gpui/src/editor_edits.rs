@@ -2097,8 +2097,8 @@ pub fn cut_clip_range(
 
     let duration_before = clip_timeline_duration(timeline);
     let segment = &mut timeline.segments[index];
-    let source_start = segment.start + local_start * segment.timescale;
-    let source_end = segment.start + local_end * segment.timescale;
+    let source_start = segment.source_time_at(local_start);
+    let source_end = segment.source_time_at(local_end);
     if whole {
         timeline.segments.remove(index);
         timeline.transitions.retain(|transition| {
@@ -2111,13 +2111,12 @@ pub fn cut_clip_range(
             }
         }
     } else if local_start == 0.0 {
-        segment.start = source_end;
+        *segment = segment.part(source_end, segment.end);
     } else if local_end == duration {
-        segment.end = source_start;
+        *segment = segment.part(segment.start, source_start);
     } else {
-        let mut tail = segment.clone();
-        tail.start = source_end;
-        segment.end = source_start;
+        let tail = segment.part(source_end, segment.end);
+        *segment = segment.part(segment.start, source_start);
         timeline.segments.insert(index + 1, tail);
         for transition in timeline.transitions.iter_mut() {
             if transition.segment_index as usize > index {
@@ -2751,9 +2750,7 @@ pub fn add_caption_segment(
     if !start.is_finite() || !end.is_finite() || end - start < MIN_ADDED_CAPTION {
         return None;
     }
-    let source = |time: f64| {
-        (mapping.source_start + (time - mapping.effective_start) * mapping.timescale) as f32
-    };
+    let source = |time: f64| mapping.source_at(time) as f32;
     let (source_start, source_end) = (source(start), source(end));
     let recording_clip = cap_project::held_tail_clip(
         mapping.recording_clip,
@@ -2858,6 +2855,7 @@ pub fn ensure_timeline(project: &mut ProjectConfiguration, clip_display_duration
                 hide_cursor: None,
                 voice_eq: None,
                 volume: None,
+                speed_curve: None,
             })
             .collect(),
         transitions: Vec::new(),
@@ -3089,9 +3087,10 @@ pub fn generate_zoom_segments_for_timeline(
         };
         let start = clicks.partition_point(|click| click.time_ms / 1000.0 < segment.start);
         let end = clicks.partition_point(|click| click.time_ms / 1000.0 < segment.end);
+        let pace = segment.pace();
         for click in &clicks[start..end] {
             let source_time = click.time_ms / 1000.0;
-            let effective = offset + (source_time - segment.start) / segment.timescale;
+            let effective = offset + pace.time_to(source_time - segment.start);
             let mut click = (**click).clone();
             click.time_ms = effective_to_output(&holds, effective) * 1000.0;
             mapped.push(click);
@@ -3154,11 +3153,11 @@ pub fn split_clip_segment(
         return false;
     }
 
-    let boundary = segment.start + local_time * segment.timescale;
-    let mut tail = segment.clone();
-    tail.start = boundary;
-    timeline.segments.insert(index + 1, tail);
-    timeline.segments[index].end = boundary;
+    let boundary = segment.source_time_at(local_time);
+    timeline.segments[index] = segment.part(segment.start, boundary);
+    timeline
+        .segments
+        .insert(index + 1, segment.part(boundary, segment.end));
 
     // `transitionsAfterClipSplit` -- everything after the split point shifts
     // up by one, and the split boundary itself is a hard cut.
@@ -3435,10 +3434,42 @@ pub fn set_clip_segment_timescale(
     let Some(segment) = timeline.segments.get(index) else {
         return false;
     };
-    if (segment.timescale - timescale).abs() < f64::EPSILON {
+    if (segment.timescale - timescale).abs() < f64::EPSILON && segment.speed_curve.is_none() {
         return false;
     }
+    retime_clip(timeline, index, timescale, None)
+}
 
+/// Speeds the clip up and down along `points`. The other tracks move as they
+/// do for one speed that takes the clip as long.
+pub fn set_clip_speed_curve(
+    timeline: &mut TimelineConfiguration,
+    index: usize,
+    points: &[cap_project::SpeedPoint],
+) -> bool {
+    let (Some(segment), Some(curve)) = (
+        timeline.segments.get(index),
+        cap_project::SpeedCurve::new(points),
+    ) else {
+        return false;
+    };
+    if segment.speed_curve.as_deref() == Some(curve.points()) {
+        return false;
+    }
+    retime_clip(
+        timeline,
+        index,
+        curve.average_speed().clamp(0.25, 8.0),
+        Some(curve.points().to_vec()),
+    )
+}
+
+fn retime_clip(
+    timeline: &mut TimelineConfiguration,
+    index: usize,
+    timescale: f64,
+    speed_curve: Option<Vec<cap_project::SpeedPoint>>,
+) -> bool {
     let old_duration = clip_timeline_duration(timeline);
     let old_offsets = editor_timeline::clip_timeline_offsets(timeline);
     let holds = timeline.hold_windows();
@@ -3447,6 +3478,7 @@ pub fn set_clip_segment_timescale(
         .map_or(0.0, |transition| transition.duration);
 
     timeline.segments[index].timescale = timescale;
+    timeline.segments[index].speed_curve = speed_curve;
     normalize_clip_transitions(timeline);
 
     let new_duration = clip_timeline_duration(timeline);
@@ -3717,7 +3749,10 @@ pub fn clip_merge_blocker(
     if (left.end - right.start).abs() > CLIP_MERGE_CONTIGUOUS_EPSILON {
         return Some(ClipMergeBlocker::Gap);
     }
-    if left.timescale != right.timescale {
+    if left.timescale != right.timescale
+        || left.speed_curve.is_some()
+        || right.speed_curve.is_some()
+    {
         return Some(ClipMergeBlocker::Speed);
     }
     None
@@ -6737,6 +6772,45 @@ mod tests {
         assert!(set_clip_muted(timeline, 0, false));
         assert!(!clip_is_muted(&timeline.segments[0]));
         assert_eq!(timeline.segments[0].speed_audio_mode, None);
+    }
+
+    #[test]
+    fn a_speed_curve_moves_what_follows_and_survives_a_split() {
+        let point = |position, speed| cap_project::SpeedPoint { position, speed };
+        let mut project = config(serde_json::json!({
+            "timeline": {
+                "segments": [
+                    { "recordingSegment": 0, "timescale": 1.0, "start": 0.0, "end": 10.0 },
+                    { "recordingSegment": 0, "timescale": 1.0, "start": 20.0, "end": 24.0 }
+                ],
+                "zoomSegments": [{ "start": 11.0, "end": 12.0, "amount": 2.0, "mode": "auto" }]
+            }
+        }));
+        let timeline = project.timeline.as_mut().unwrap();
+        let points = [point(0., 4.), point(0.5, 0.5), point(1., 4.)];
+        assert!(set_clip_speed_curve(timeline, 0, &points));
+        assert!(!set_clip_speed_curve(timeline, 0, &points));
+        let length = timeline.segments[0].duration();
+        assert!((timeline.zoom_segments[0].start - (length + 1.)).abs() < 1e-6);
+        assert_eq!(
+            clip_merge_blocker(&timeline.segments, 0, ClipMergeDirection::Next),
+            Some(ClipMergeBlocker::Gap)
+        );
+
+        let total = clip_timeline_duration(timeline);
+        let shown = timeline.segments[0].source_time_at(length * 0.3);
+        assert!(split_clip_segment(timeline, length * 0.3, None));
+        assert_eq!(timeline.segments.len(), 3);
+        assert!((timeline.segments[0].end - shown).abs() < 1e-9);
+        assert!((clip_timeline_duration(timeline) - total).abs() < 1e-6);
+        assert!(timeline.segments[1].speed_curve.is_some());
+        assert_eq!(
+            clip_merge_blocker(&timeline.segments, 0, ClipMergeDirection::Next),
+            Some(ClipMergeBlocker::Speed)
+        );
+
+        assert!(set_clip_segment_timescale(timeline, 0, 1.0));
+        assert!(timeline.segments[0].speed_curve.is_none());
     }
 
     #[test]

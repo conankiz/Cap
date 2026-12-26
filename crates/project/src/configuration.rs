@@ -1380,6 +1380,9 @@ pub struct TimelineSegment {
     pub hide_cursor: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_eq: Option<VoiceEq>,
+    /// The speed through the clip; `timescale` is then its average.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_curve: Option<Vec<crate::SpeedPoint>>,
 }
 
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1447,7 +1450,7 @@ impl TimelineSegment {
         if !self.timescale.is_finite() || !(0.25..=8.0).contains(&self.timescale) {
             return true;
         }
-        if (self.timescale - 1.0).abs() < f64::EPSILON {
+        if (self.timescale - 1.0).abs() < f64::EPSILON && self.speed_curve.is_none() {
             self.speed_audio_mode == Some(ClipSpeedAudioMode::Mute)
         } else {
             self.speed_audio_mode.unwrap_or_default() == ClipSpeedAudioMode::Mute
@@ -1465,7 +1468,7 @@ impl TimelineSegment {
         if tick > self.duration() {
             None
         } else {
-            Some(self.start + tick * self.timescale)
+            Some(self.source_time_at(tick))
         }
     }
 
@@ -5178,6 +5181,7 @@ mod tests {
                     volume: None,
                     hide_cursor: None,
                     voice_eq: None,
+                    speed_curve: None,
                 },
                 TimelineSegment {
                     recording_clip: 1,
@@ -5189,6 +5193,7 @@ mod tests {
                     volume: None,
                     hide_cursor: None,
                     voice_eq: None,
+                    speed_curve: None,
                 },
             ],
             transitions,
@@ -6460,6 +6465,7 @@ mod tests {
             volume: None,
             hide_cursor: hide_cursor.then_some(true),
             voice_eq: None,
+            speed_curve: None,
         }
     }
 
