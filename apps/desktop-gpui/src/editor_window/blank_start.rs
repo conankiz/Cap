@@ -98,28 +98,34 @@ fn next_phase(phase: BlankStart, untouched: bool, first: bool, now: Instant) -> 
     }
 }
 
-enum DroppedFiles {
-    Recording(PathBuf),
-    Media {
-        images: Vec<PathBuf>,
-        audio: Vec<PathBuf>,
-    },
+/// What a drop holds that the editor can add. A recording or video reloads
+/// the editor when it lands, so only the first one is taken.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct DroppedFiles {
+    pub(super) recording: Option<PathBuf>,
+    pub(super) images: Vec<PathBuf>,
+    pub(super) audio: Vec<PathBuf>,
 }
 
-/// A recording or video replaces the editor when it lands, so it is imported
-/// alone; otherwise every image and sound is added.
-fn sort_dropped(paths: &[PathBuf]) -> Option<DroppedFiles> {
+impl DroppedFiles {
+    pub(super) fn is_empty(&self) -> bool {
+        self.recording.is_none() && self.images.is_empty() && self.audio.is_empty()
+    }
+}
+
+pub(super) fn sort_dropped(paths: &[PathBuf]) -> DroppedFiles {
     let extension_in = |path: &PathBuf, list: &[&str]| {
         path.extension()
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| list.iter().any(|item| extension.eq_ignore_ascii_case(item)))
     };
-    if let Some(recording) = paths.iter().find(|path| {
-        (path.is_dir() && extension_in(path, &["cap"]))
-            || (path.is_file() && extension_in(path, &["mp4"]))
-    }) {
-        return Some(DroppedFiles::Recording(recording.clone()));
-    }
+    let recording = paths
+        .iter()
+        .find(|path| {
+            (path.is_dir() && extension_in(path, &["cap"]))
+                || crate::import::is_supported_video_import_path(path)
+        })
+        .cloned();
     let images: Vec<PathBuf> = paths
         .iter()
         .filter(|path| {
@@ -132,7 +138,11 @@ fn sort_dropped(paths: &[PathBuf]) -> Option<DroppedFiles> {
         .filter(|path| path.is_file() && extension_in(path, AUDIO_IMPORT_EXTENSIONS))
         .cloned()
         .collect();
-    (!images.is_empty() || !audio.is_empty()).then_some(DroppedFiles::Media { images, audio })
+    DroppedFiles {
+        recording,
+        images,
+        audio,
+    }
 }
 
 impl EditorWindow {
@@ -588,81 +598,98 @@ impl EditorWindow {
         if !self.blank_start_shown() || !self.project_ready() {
             return;
         }
-        match sort_dropped(paths) {
-            Some(DroppedFiles::Recording(path)) => self.import_recording_path(path, window, cx),
-            Some(DroppedFiles::Media { images, audio }) => {
-                crate::library::release_fresh_blank(&self.project_path, cx);
-                let at = self.playhead;
-                let project_path = self.project_path.clone();
-                cx.spawn_in(window, async move |this, cx| {
-                    for source in images {
-                        let project_path = project_path.clone();
-                        let imported = cx
-                            .background_executor()
-                            .spawn(async move {
-                                crate::import::import_editor_image(&project_path, &source)
-                            })
-                            .await;
-                        let landed = this.update_in(cx, |this, window, cx| match imported {
-                            Ok(imported) => {
-                                let lane = this.free_image_lane(at);
-                                this.commit_image_import(lane, at, imported, window, cx);
-                            }
-                            Err(error) => {
-                                this.sidebar.image_import_error = Some(error);
-                                cx.notify();
-                            }
-                        });
-                        if landed.is_err() {
-                            return;
-                        }
-                    }
-                    for source in audio {
-                        let project_path = project_path.clone();
-                        let imported = cx
-                            .background_executor()
-                            .spawn(async move { import_audio_file(&project_path, &source) })
-                            .await;
-                        let landed = this.update_in(cx, |this, window, cx| match imported {
-                            Ok(imported) => {
-                                let lane = this.free_audio_lane();
-                                this.commit_audio_import(lane, at, imported, window, cx);
-                            }
-                            Err(error) => {
-                                tracing::error!("importing dropped audio failed: {error}");
-                                this.show_notice(
-                                    tr::editor::window::blank_start::drop_failed(),
-                                    window,
-                                    cx,
-                                );
-                            }
-                        });
-                        if landed.is_err() {
-                            return;
-                        }
-                    }
-                })
-                .detach();
-            }
-            None => self.show_notice(
+        let files = sort_dropped(paths);
+        if files.is_empty() {
+            self.show_notice(
                 tr::editor::window::blank_start::drop_unsupported(),
                 window,
                 cx,
-            ),
+            );
+        } else if let Some(recording) = files.recording {
+            self.import_recording_path(recording, window, cx);
+        } else {
+            crate::library::release_fresh_blank(&self.project_path, cx);
+            self.import_media(files.images, files.audio, self.playhead, window, cx);
         }
     }
 
-    fn free_image_lane(&self, at: f64) -> u32 {
-        let lane_count = self.tracks.count(TrackKind::Image);
-        let segments = self.timeline.segments(TrackKind::Image);
-        let length = self.total_duration().min(3.0);
-        (0..lane_count)
-            .find(|lane| {
-                !segments.iter().any(|segment| {
-                    segment.lane == *lane && segment.end > at && segment.start < at + length
-                })
+    pub(super) fn import_media(
+        &mut self,
+        images: Vec<PathBuf>,
+        audio: Vec<PathBuf>,
+        at: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if images.is_empty() && audio.is_empty() {
+            return;
+        }
+        let project_path = self.project_path.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            for source in images {
+                let project_path = project_path.clone();
+                let imported = cx
+                    .background_executor()
+                    .spawn(
+                        async move { crate::import::import_editor_image(&project_path, &source) },
+                    )
+                    .await;
+                let landed = this.update_in(cx, |this, window, cx| match imported {
+                    Ok(imported) => {
+                        let (lane, centre) = this.image_place_from(at);
+                        this.commit_image_import(lane, centre, imported, window, cx);
+                    }
+                    Err(error) => {
+                        this.show_notice(error.clone(), window, cx);
+                        this.sidebar.image_import_error = Some(error);
+                        cx.notify();
+                    }
+                });
+                if landed.is_err() {
+                    return;
+                }
+            }
+            for source in audio {
+                let project_path = project_path.clone();
+                let imported = cx
+                    .background_executor()
+                    .spawn(async move { import_audio_file(&project_path, &source) })
+                    .await;
+                let landed = this.update_in(cx, |this, window, cx| match imported {
+                    Ok(imported) => {
+                        let lane = this.free_audio_lane();
+                        this.commit_audio_import(lane, at, imported, window, cx);
+                    }
+                    Err(error) => {
+                        tracing::error!("importing dropped audio failed: {error}");
+                        this.show_notice(
+                            tr::editor::window::blank_start::drop_failed(),
+                            window,
+                            cx,
+                        );
+                    }
+                });
+                if landed.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The row and the middle of a new image that starts at `at`, or as near
+    /// before it as the end of the video allows.
+    fn image_place_from(&self, at: f64) -> (u32, f64) {
+        let total = self.total_duration();
+        let start = at.min(total - IMAGE_SECS).max(0.);
+        let end = start + IMAGE_SECS;
+        let lane = self.project.timeline.as_ref().map_or(0, |timeline| {
+            edits::free_lane_beside(&timeline.image_segments, start, end, |lane| {
+                self.row_guest_blocks(TrackKind::Image, lane, start, end)
             })
-            .unwrap_or(lane_count)
+        });
+        let middle = start + IMAGE_SECS / 2.;
+        (lane, if middle < total { middle } else { start })
     }
 
     fn free_audio_lane(&self) -> u32 {
@@ -840,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_recording_is_imported_alone() {
+    fn a_drop_is_sorted_by_what_the_editor_can_do_with_it() {
         let dir = tempfile::tempdir().unwrap();
         let file = |name: &str| {
             let path = dir.path().join(name);
@@ -849,19 +876,17 @@ mod tests {
         };
         let png = file("logo.PNG");
         let mp3 = file("song.mp3");
+        let mov = file("phone.MOV");
         let mp4 = file("clip.mp4");
         let txt = file("notes.txt");
-        match sort_dropped(&[png.clone(), mp4.clone(), mp3.clone()]) {
-            Some(DroppedFiles::Recording(path)) => assert_eq!(path, mp4),
-            _ => panic!("expected the video"),
-        }
-        match sort_dropped(&[png.clone(), txt.clone(), mp3.clone()]) {
-            Some(DroppedFiles::Media { images, audio }) => {
-                assert_eq!(images, vec![png]);
-                assert_eq!(audio, vec![mp3]);
+        assert_eq!(
+            sort_dropped(&[png.clone(), mov.clone(), mp4, txt.clone(), mp3.clone()]),
+            DroppedFiles {
+                recording: Some(mov),
+                images: vec![png],
+                audio: vec![mp3],
             }
-            _ => panic!("expected media"),
-        }
-        assert!(sort_dropped(&[txt]).is_none());
+        );
+        assert!(sort_dropped(&[txt]).is_empty());
     }
 }

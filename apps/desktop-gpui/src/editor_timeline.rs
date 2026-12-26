@@ -2192,7 +2192,7 @@ fn clip_rows(
 }
 
 /// `#rrggbb` / `#rgb`, the form every colour in the config takes.
-fn parse_hex_color(value: &str) -> Option<Hsla> {
+pub(crate) fn parse_hex_color(value: &str) -> Option<Hsla> {
     let hex = value.strip_prefix('#')?;
     let rgb = match hex.len() {
         6 => u32::from_str_radix(hex, 16).ok()?,
@@ -4982,7 +4982,7 @@ pub fn shape_kind_label(kind: ShapeKind) -> &'static str {
     }
 }
 
-fn shape_swatch(segment: &cap_project::ShapeSegment) -> Hsla {
+pub(crate) fn shape_swatch(segment: &cap_project::ShapeSegment) -> Hsla {
     let fill_first = match segment.kind {
         ShapeKind::Highlight | ShapeKind::Badge | ShapeKind::Callout => segment.fill,
         _ => segment.fill && segment.stroke_width <= 0.,

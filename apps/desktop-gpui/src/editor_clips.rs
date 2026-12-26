@@ -500,6 +500,8 @@ pub(crate) struct ClipsState {
     import_cancelled: Option<Arc<AtomicBool>>,
     import_reload_subscription: Option<gpui::Subscription>,
     prepared_mp4_import: Option<PreparedMp4Import>,
+    /// Where on the timeline the video being imported was dropped.
+    import_at: Option<f64>,
     /// `editingIndex`.
     editing: Option<usize>,
     /// The inline rename field, created on first use (it needs a window).
@@ -523,6 +525,7 @@ impl Default for ClipsState {
             import_cancelled: None,
             import_reload_subscription: None,
             prepared_mp4_import: None,
+            import_at: None,
             editing: None,
             rename_input: None,
             drag: None,
@@ -1626,17 +1629,23 @@ impl EditorWindow {
         }
         cx.spawn_in(window, async move |this, cx| {
             #[cfg(target_os = "macos")]
-            let source = crate::platform::open_image_panel(&["mp4"]);
+            let source = crate::platform::open_image_panel(crate::import::VIDEO_IMPORT_EXTENSIONS);
             #[cfg(target_os = "linux")]
             let source = crate::platform::open_file_panel_async(
-                &[(tr::editor::clips::mp4_filter(), &["mp4"])],
+                &[(
+                    tr::editor::clips::mp4_filter(),
+                    crate::import::VIDEO_IMPORT_EXTENSIONS,
+                )],
                 None,
                 cx,
             )
             .await;
             #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             let source = rfd::FileDialog::new()
-                .add_filter(tr::editor::clips::mp4_filter(), &["mp4"])
+                .add_filter(
+                    tr::editor::clips::mp4_filter(),
+                    crate::import::VIDEO_IMPORT_EXTENSIONS,
+                )
                 .pick_file();
             if let Some(source) = source {
                 this.update_in(cx, |this, window, cx| {
@@ -1658,9 +1667,22 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.import_recording_at(source, None, window, cx);
+    }
+
+    /// [`Self::import_recording_path`] for a drop: a video goes in at the cut
+    /// nearest `at` rather than after the last clip.
+    pub(crate) fn import_recording_at(
+        &mut self,
+        source: PathBuf,
+        at: Option<f64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.project_ready() || self.clips.importing {
             return;
         }
+        self.clips.import_at = at;
         crate::library::release_fresh_blank(&self.project_path, cx);
         if self.playing {
             self.stop_playback(cx);
@@ -1672,7 +1694,12 @@ impl EditorWindow {
                 .detach();
             return;
         }
-        if source.is_file() && has_allowed_extension(&source.to_string_lossy(), &["mp4"]) {
+        if source.is_file()
+            && has_allowed_extension(
+                &source.to_string_lossy(),
+                crate::import::VIDEO_IMPORT_EXTENSIONS,
+            )
+        {
             if self.is_audio_only() {
                 let error = tr::editor::clips::error::audio_only_mix();
                 cx.spawn(async move |_, _| show_import_error(error))
@@ -1851,6 +1878,13 @@ fn reload_imported_editor_if_idle(
             if view.clips.prepared_mp4_import.is_some() {
                 view.pending_save().borrow_mut().flush();
             }
+            let at = view.clips.import_at.take();
+            if let Some(prepared) = view.clips.prepared_mp4_import.as_mut()
+                && let Some(at) = at
+            {
+                prepared.cut = nearest_cut(&view.timeline.clips, at);
+                prepared.split = split_point(&view.timeline.clips, at);
+            }
             match PreparedMp4Import::commit_if_idle(
                 &mut view.clips.prepared_mp4_import,
                 phase,
@@ -1939,6 +1973,26 @@ impl Drop for PendingImportDirectory {
     }
 }
 
+/// The clip whose start is the cut nearest `at`, and when it starts; `None`
+/// past the middle of the last clip.
+fn nearest_cut(clips: &[crate::editor_timeline::Segment], at: f64) -> Option<(usize, f64)> {
+    let index = clips.partition_point(|clip| (clip.start + clip.end) / 2. <= at);
+    clips.get(index).map(|clip| (index, clip.start))
+}
+
+/// How near a cut an inserted clip goes in at the cut instead of splitting
+/// the clip under it.
+const INSERT_SNAP_SECS: f64 = 0.25;
+
+/// Where the clip under `at` has to be split to put another there: the place
+/// of the new clip and the time of the split. `None` when `at` is at a cut.
+fn split_point(clips: &[crate::editor_timeline::Segment], at: f64) -> Option<(usize, f64)> {
+    clips
+        .iter()
+        .position(|clip| at > clip.start + INSERT_SNAP_SECS && at < clip.end - INSERT_SNAP_SECS)
+        .map(|index| (index + 1, at))
+}
+
 struct PreparedMp4Import {
     target: PathBuf,
     original_meta: Vec<u8>,
@@ -1947,6 +2001,12 @@ struct PreparedMp4Import {
     segment: MultipleSegment,
     name: Option<String>,
     duration: f64,
+    /// The clip to go in front of, and when that clip starts; `None` for the
+    /// end.
+    cut: Option<(usize, f64)>,
+    /// The same for a clip that goes inside another one, which is split there
+    /// first; `cut` is used when it cannot be.
+    split: Option<(usize, f64)>,
     cancelled: Arc<AtomicBool>,
     directory: PendingImportDirectory,
     _upload_lock: cap_recording::upload_resume::UploadLock,
@@ -2050,6 +2110,8 @@ impl PreparedMp4Import {
             },
             name: imported_clip_name(source),
             duration,
+            cut: None,
+            split: None,
             cancelled,
             directory,
             _upload_lock: upload_lock,
@@ -2085,6 +2147,12 @@ impl PreparedMp4Import {
             config.timeline = self.fallback_timeline.clone();
         }
         let timeline = config.timeline.as_mut().ok_or("Missing project timeline")?;
+        let insert = self
+            .split
+            .filter(|(before, at)| {
+                crate::editor_edits::split_clip_segment(timeline, *at, Some(before - 1))
+            })
+            .or(self.cut);
         timeline.segments.push(TimelineSegment {
             recording_clip: index,
             timescale: 1.0,
@@ -2096,6 +2164,12 @@ impl PreparedMp4Import {
             voice_eq: None,
             volume: None,
         });
+        let last = timeline.segments.len() - 1;
+        if let Some((before, start)) = insert.filter(|(before, _)| *before < last)
+            && move_clip(timeline, last, before)
+        {
+            crate::editor_edits::open_gap(timeline, start, self.duration);
+        }
         add_clip_configs(&mut config, index, std::slice::from_ref(&self.segment));
         config.validate().map_err(|error| error.to_string())?;
         let backup_path = self
@@ -4161,6 +4235,56 @@ mod tests {
             // IMPORT_TEST_LOCK and fail every import test that runs after this one.
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn a_clip_goes_in_where_it_is_dropped() {
+        let at = |start, end| crate::editor_timeline::Segment {
+            start,
+            end,
+            lane: 0,
+            detail: crate::editor_timeline::SegmentDetail::Image {
+                name: "clip".into(),
+                enabled: true,
+            },
+        };
+        let clips = [at(0., 4.), at(4., 10.)];
+        assert_eq!(split_point(&clips, 2.), Some((1, 2.)));
+        assert_eq!(split_point(&clips, 7.), Some((2, 7.)));
+        assert_eq!(split_point(&clips, 4.1), None);
+        assert_eq!(nearest_cut(&clips, 0.1), Some((0, 0.)));
+        assert_eq!(nearest_cut(&clips, 4.1), Some((1, 4.)));
+        assert_eq!(nearest_cut(&clips, 9.9), None);
+    }
+
+    #[test]
+    fn an_import_inside_a_clip_splits_it_and_moves_what_follows() {
+        let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
+        let mut prepared = fixture.prepare(Arc::new(AtomicBool::new(false)));
+        prepared.cut = Some((0, 0.));
+        prepared.split = Some((1, 0.3));
+        let length = prepared.duration;
+        let mut latest = fixture.config.clone();
+        let timeline = latest.timeline.as_mut().unwrap();
+        for (start, end) in [(0.1, 0.2), (0.35, 0.45)] {
+            crate::editor_edits::insert_text_segment(
+                timeline,
+                crate::editor_edits::default_text_segment(start, end, 0),
+            );
+        }
+        let timeline = prepared.commit(&latest).unwrap().timeline.unwrap();
+        let clips: Vec<_> = timeline
+            .segments
+            .iter()
+            .map(|clip| (clip.recording_clip, clip.start, clip.end))
+            .collect();
+        assert_eq!(clips, [(0, 0., 0.3), (1, 0., length), (0, 0.3, 0.5)]);
+        let starts: Vec<_> = timeline
+            .text_segments
+            .iter()
+            .map(|text| text.start)
+            .collect();
+        assert_eq!(starts, [0.1, 0.35 + length]);
     }
 
     #[test]

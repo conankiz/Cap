@@ -2614,6 +2614,27 @@ speed_slow = "Slow"
 start_early = "Start zooms early"
 title = { text = "Zoom {number}", context = "{number} is the segment's position on the track, starting at 1." }
 
+[editor.library]
+add_hint = "Select items on the timeline, then add them here to use in any project"
+add_selected = "Add selected"
+add_to_timeline = "Add to timeline"
+delete = "Delete from My Library"
+delete_confirm = { text = "Delete \"{name}\" from My Library? Projects that already use it keep it.", context = "{name} is the item or file name." }
+edit = "Edit item"
+editing = { text = "Editing \"{name}\" from My Library", context = "{name} is the item or file name." }
+empty_title = "My Library is empty"
+failed = "My Library couldn't be updated"
+importing_video = { text = "Adding {name} to the timeline. This can take a moment.", context = "{name} is the item or file name." }
+rename = "Rename"
+save = "Save"
+save_changes = "Save changes"
+save_to = "Save to My Library"
+saved = { text = "\"{name}\" is in My Library", context = "{name} is the item or file name." }
+search = "Search My Library"
+select_first = "Select a text, callout, shape, blur, image or sound on the timeline first"
+tab = "Library"
+title = "My Library"
+
 [editor.side_panel]
 style = { text = "Style", context = "Tab of the editor's side panel that holds the look settings: background, camera, audio, cursor, captions." }
 
@@ -2810,9 +2831,9 @@ import = "Import"
 import_error = { text = "Failed to import clip: {message}", context = "{message} explains why." }
 import_error_title = "Import error"
 import_existing = "Existing recording"
-import_mp4 = "MP4 video…"
+import_mp4 = "Video file…"
 importing = "Importing…"
-mp4_filter = { text = "MP4 video", context = "File type filter name in the file picker." }
+mp4_filter = { text = "Video file", context = "File type filter name in the file picker." }
 prepare_controls_failed = "Could not prepare the recording controls: {error}"
 record = { text = "Record", context = "Button that records a new clip into this project." }
 record_new = "Record a new clip"

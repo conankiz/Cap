@@ -2583,6 +2583,33 @@ pub fn insert_text_segment(timeline: &mut TimelineConfiguration, segment: TextSe
         .unwrap_or(timeline.text_segments.len().saturating_sub(1))
 }
 
+/// Moves everything that starts at or after `at` later by `length`, making
+/// room for a clip inserted there. Captions and keys follow the clips on
+/// their own.
+pub fn open_gap(timeline: &mut TimelineConfiguration, at: f64, length: f64) {
+    macro_rules! shift {
+        ($($list:ident),*) => {
+            $(for segment in &mut timeline.$list {
+                if segment.start >= at - 1e-6 {
+                    segment.start += length;
+                    segment.end += length;
+                }
+            })*
+        };
+    }
+    shift!(
+        zoom_segments,
+        scene_segments,
+        mask_segments,
+        text_segments,
+        audio_segments,
+        camera3d_segments,
+        style_segments,
+        image_segments,
+        shape_segments
+    );
+}
+
 pub fn insert_mask_segment(timeline: &mut TimelineConfiguration, segment: MaskSegment) -> usize {
     let start = segment.start;
     let track = segment.track;

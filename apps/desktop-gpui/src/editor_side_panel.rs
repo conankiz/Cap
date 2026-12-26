@@ -43,16 +43,23 @@ pub(crate) enum PanelTab {
     Style,
     Transcript,
     Clips,
+    Library,
 }
 
 impl PanelTab {
-    pub(crate) const ALL: [PanelTab; 3] = [PanelTab::Style, PanelTab::Transcript, PanelTab::Clips];
+    pub(crate) const ALL: [PanelTab; 4] = [
+        PanelTab::Style,
+        PanelTab::Transcript,
+        PanelTab::Clips,
+        PanelTab::Library,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             PanelTab::Style => tr::editor::side_panel::style(),
             PanelTab::Transcript => tr::editor::transcript::title(),
             PanelTab::Clips => tr::editor::clips::title(),
+            PanelTab::Library => tr::editor::library::tab(),
         }
     }
 
@@ -62,6 +69,7 @@ impl PanelTab {
             "style" => Some(PanelTab::Style),
             "transcript" => Some(PanelTab::Transcript),
             "clips" => Some(PanelTab::Clips),
+            "library" => Some(PanelTab::Library),
             _ => None,
         }
     }
@@ -318,6 +326,9 @@ impl EditorWindow {
     }
 
     pub(crate) fn panel_tab(&self) -> PanelTab {
+        if self.library_open() {
+            return PanelTab::Library;
+        }
         PanelTab::from_flags(self.transcript.open, self.clips.open)
     }
 
@@ -358,6 +369,7 @@ impl EditorWindow {
                 self.close_clips(window, cx);
             }
             PanelTab::Transcript => self.close_transcript_panel(window, cx),
+            PanelTab::Library => self.close_library(window, cx),
             PanelTab::Style => {}
         }
         match tab {
@@ -366,6 +378,7 @@ impl EditorWindow {
                 self.clips.open = true;
             }
             PanelTab::Transcript => self.open_transcript_panel(window, cx),
+            PanelTab::Library => self.open_library(window, cx),
             PanelTab::Style => {}
         }
         tracing::debug!(from = ?current, to = ?tab, "editor panel tab");
@@ -378,7 +391,8 @@ impl EditorWindow {
     /// every such selection, changed or not, so clicking a segment that is
     /// already selected still reveals its settings. Clips are left where they
     /// are, as [`EditorWindow::sidebar_selection`] leaves them out of the
-    /// sidebar.
+    /// sidebar. The library stays up too, so what is selected can be kept in
+    /// it.
     ///
     /// `set_selection` is handed no window and the switch moves focus, so it
     /// runs as the current update unwinds, ahead of the next frame.
@@ -388,7 +402,7 @@ impl EditorWindow {
         cx: &mut Context<Self>,
     ) {
         let segment = selection.is_some_and(|selection| selection.track != TrackKind::Clip);
-        if !segment || self.panel_tab() == PanelTab::Style {
+        if !segment || matches!(self.panel_tab(), PanelTab::Style | PanelTab::Library) {
             return;
         }
         let handle = self.panel.window;
@@ -459,7 +473,7 @@ impl EditorWindow {
         }
     }
 
-    /// `CAP_GPUI_AUTO_PANEL=style|transcript|clips`.
+    /// `CAP_GPUI_AUTO_PANEL=style|transcript|clips|library`.
     pub(crate) fn auto_select_panel(
         &mut self,
         name: &str,

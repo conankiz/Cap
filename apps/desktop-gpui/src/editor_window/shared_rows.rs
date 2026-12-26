@@ -244,8 +244,10 @@ impl EditorWindow {
                 _ => {}
             }
         }
-        self.project_changed(window, cx);
-        self.set_selection(Some(Selection::single(kind, index)), cx);
+        self.holding_library_edit(|this| {
+            this.project_changed(window, cx);
+            this.set_selection(Some(Selection::single(kind, index)), cx);
+        });
         self.note_edit("move-to-track", Some(kind));
     }
 

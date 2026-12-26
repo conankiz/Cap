@@ -1052,6 +1052,22 @@ impl EditorWindow {
                 this.zoom_to_fit(window, cx);
             })),
         );
+        if self.can_save_to_library() {
+            card = card.child(
+                row(
+                    "timeline-menu-library",
+                    "icons/folder-plus.svg",
+                    tr::editor::library::save_to(),
+                    &[],
+                    true,
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    close(this);
+                    this.save_selection_to_library(window, cx);
+                })),
+            );
+        }
         if selected {
             card = card.child(
                 row(

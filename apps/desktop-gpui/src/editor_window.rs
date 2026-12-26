@@ -85,6 +85,7 @@ mod clip_reorder;
 mod enhance;
 mod frame;
 mod frame_image_menu;
+mod library_panel;
 mod loading;
 mod markers;
 mod quick_tools;
@@ -1396,7 +1397,9 @@ impl Render for EditorSectionView {
                             LoadState::Failed(_)
                         ));
                     }
-                    let sidebar = if editor.clips.open {
+                    let sidebar = if editor.library_open() {
+                        editor.render_library_panel(cx)
+                    } else if editor.clips.open {
                         editor.render_clips_panel(cx).into_any_element()
                     } else {
                         editor.with_style_controls(|editor| {
@@ -2058,6 +2061,9 @@ struct ClipReleaseAnim {
     generation: u64,
 }
 
+/// How long a new image stays on screen.
+const IMAGE_SECS: f64 = 3.;
+
 pub struct EditorWindow {
     pub(crate) theme: Theme,
     pub(crate) project_path: PathBuf,
@@ -2409,6 +2415,7 @@ pub struct EditorWindow {
     /// project to put back when the pointer leaves.
     look_preview: Option<(usize, ProjectConfiguration)>,
     preset_dialog: Option<PresetDialog>,
+    library: library_panel::LibraryState,
     style_presets: style_preset_ui::StylePresetsState,
     caption_sync_signature: Option<u64>,
     pub(crate) export: Option<ExportUi>,
@@ -2449,6 +2456,7 @@ enum PresetDialog {
     Rename { index: usize },
     Delete { index: usize },
     Style(style_preset_ui::StyleDialog),
+    Library(library_panel::LibraryDialog),
 }
 
 /// The add-track tray, computed once when it opens. It slides out of the
@@ -3159,6 +3167,7 @@ impl EditorWindow {
             presets_menu: None,
             look_preview: None,
             preset_dialog: None,
+            library: Default::default(),
             style_presets: style_preset_ui::StylePresetsState::load(),
             caption_sync_signature: None,
             export: None,
@@ -3751,6 +3760,7 @@ impl EditorWindow {
         }
         self.keep_edit_under_look_preview();
         self.synchronize_caption_track(false);
+        self.track_library_edit();
         self.history.record(&self.project);
         self.transcript.dirty = true;
         self.style_presets.close_menu();
@@ -3772,6 +3782,7 @@ impl EditorWindow {
         crate::library::release_fresh_blank(&self.project_path, cx);
         self.keep_edit_under_look_preview();
         self.synchronize_caption_track(false);
+        self.track_library_edit();
         self.history.record(&self.project);
         self.transcript.dirty = true;
         self.publish_project();
@@ -6333,6 +6344,7 @@ impl EditorWindow {
                 }
             }
             self.selection = selection;
+            self.check_library_edit();
             self.refresh_image_asset_status();
             cx.notify();
         }
@@ -8687,6 +8699,7 @@ impl EditorWindow {
         if !self.clip_drag_outside(event.position, window, cx) {
             self.move_clip_body(f32::from(event.position.x), window, cx);
         }
+        self.drop_segment_in_library(event.position, window, cx);
         self.drag_mouse_up(window, cx);
     }
 
@@ -10721,6 +10734,11 @@ impl EditorWindow {
                     return;
                 }
             }
+            PresetDialog::Library(dialog) => {
+                if !self.commit_library_dialog(dialog, &name, window, cx) {
+                    return;
+                }
+            }
         }
         self.preset_dialog = None;
         let focus = self.focus.clone();
@@ -11246,7 +11264,7 @@ impl EditorWindow {
             cx.notify();
             return;
         };
-        let length = 3.0;
+        let length = IMAGE_SECS;
         let mut segments: Vec<_> = timeline
             .image_segments
             .iter()
@@ -13165,10 +13183,11 @@ impl EditorWindow {
         });
         let style_parts = match dialog {
             PresetDialog::Style(style) => Some(self.style_dialog_parts(style, cx)),
+            PresetDialog::Library(library) => Some(self.library_dialog_parts(library)),
             _ => None,
         };
         let (title, primary, danger) = match dialog {
-            PresetDialog::Style(_) => style_parts
+            PresetDialog::Style(_) | PresetDialog::Library(_) => style_parts
                 .as_ref()
                 .map(|(title, primary, danger, _)| (*title, *primary, *danger))
                 .unwrap_or_default(),
@@ -13190,7 +13209,7 @@ impl EditorWindow {
         };
 
         let body: gpui::AnyElement = match dialog {
-            PresetDialog::Style(_) => style_parts
+            PresetDialog::Style(_) | PresetDialog::Library(_) => style_parts
                 .map(|(_, _, _, body)| body)
                 .unwrap_or_else(|| div().into_any_element()),
             PresetDialog::Delete { index } => div()
@@ -15985,6 +16004,7 @@ impl Render for EditorWindow {
             .capture_key_down(cx.listener(Self::capture_playback_key))
             .on_key_down(cx.listener(Self::on_key))
             .map(|root| self.with_timeline_actions(root, cx))
+            .map(|root| self.with_drop_target(root, cx))
             // Only the cropper needs key-*up*: its nudge loop runs until every
             // arrow is released (`Cropper.tsx:1025-1051`).
             .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _window, cx| {
@@ -16318,6 +16338,7 @@ impl Render for EditorWindow {
                 )
                 .cursor(gpui::CursorStyle::ResizeLeftRight)
             }))
+            .children(self.render_drop_line(window, cx))
             .children(self.canvas_pan_layer(cx))
             .children(self.zoom_slider_drag.then(|| {
                 ui::Slider::drag_layer(

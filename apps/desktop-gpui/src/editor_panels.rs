@@ -4740,6 +4740,7 @@ impl EditorWindow {
             .flex_col()
             .gap(px(16.))
             .child(self.panel_header(id, noun, indices.len(), cx))
+            .children(self.render_library_bar(cx))
             .children(
                 presets
                     .filter(|_| !indices.is_empty())

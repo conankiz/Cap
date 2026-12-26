@@ -981,8 +981,8 @@ pub(crate) fn transcode_editor_video(
     cancelled: &AtomicBool,
 ) -> Result<(u32, Option<u32>), String> {
     check_editor_import_cancelled(project_path, Some(cancelled))?;
-    if !source_path.is_file() || !has_supported_extension(source_path, &["mp4"]) {
-        return Err("Select an MP4 video file to import".to_string());
+    if !source_path.is_file() || !has_supported_extension(source_path, VIDEO_IMPORT_EXTENSIONS) {
+        return Err("Select a video file to import".to_string());
     }
     import_video(
         source_path,
