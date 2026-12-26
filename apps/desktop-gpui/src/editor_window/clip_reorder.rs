@@ -68,7 +68,6 @@ impl EditorWindow {
         index: usize,
         down_x: f32,
         (shift, multi): (bool, bool),
-        press_time: f64,
         cx: &mut Context<Self>,
     ) {
         self.drag = Some(Drag {
@@ -85,7 +84,6 @@ impl EditorWindow {
             selects_on_click: true,
             shift,
             multi,
-            press_time,
             paused: false,
         });
         cx.notify();

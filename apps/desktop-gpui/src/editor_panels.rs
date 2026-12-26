@@ -2761,6 +2761,16 @@ pub enum MaskEffect {
     Solid,
 }
 
+impl MaskEffect {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Blur => tr::editor::panel::mask::blur(),
+            Self::Pixelate => tr::editor::panel::mask::pixelate(),
+            Self::Solid => tr::editor::panel::mask::solid(),
+        }
+    }
+}
+
 /// `normalizeMaskEffectAmount` (`masks.ts:52-62`).
 fn normalize_mask_amount(amount: f64) -> f64 {
     let contract = mask_effect_contract();

@@ -25,6 +25,7 @@ use crate::ui;
 
 const STORE_SECTION: &str = "editorPanel";
 const WIDTH_KEY: &str = "width";
+const HIDDEN_KEY: &str = "hidden";
 
 /// The gap between the player card and the panel. The resize grip lives in it.
 pub(crate) const PANEL_GAP: f32 = 8.;
@@ -88,6 +89,7 @@ impl PanelTab {
 /// so the editor always opens on Style.
 pub(crate) struct PanelState {
     pub(crate) width: f32,
+    hidden: bool,
     /// `(pointer x, width)` when the drag started.
     pub(crate) resize: Option<(f32, f32)>,
     /// The editor's own window, for the tab switch a selection asks for from
@@ -97,7 +99,12 @@ pub(crate) struct PanelState {
 
 impl PanelState {
     pub(crate) fn load(window: AnyWindowHandle) -> Self {
-        let width = crate::store::store_section(STORE_SECTION)
+        let section = crate::store::store_section(STORE_SECTION);
+        let hidden = section
+            .get(HIDDEN_KEY)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let width = section
             .get(WIDTH_KEY)
             .and_then(serde_json::Value::as_f64)
             .map(|width| width as f32)
@@ -107,6 +114,7 @@ impl PanelState {
             });
         Self {
             width,
+            hidden,
             resize: None,
             window,
         }
@@ -407,6 +415,21 @@ impl EditorWindow {
         };
         self.set_panel_tab(target, window, cx);
         true
+    }
+
+    /// Whether the panel is folded away. A prompt that only the panel can show
+    /// brings it back while it is up.
+    pub(crate) fn panel_hidden(&self) -> bool {
+        self.panel.hidden && !self.panel_prompting()
+    }
+
+    pub(crate) fn set_panel_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.panel.hidden == hidden {
+            return;
+        }
+        self.panel.hidden = hidden;
+        crate::store::set_store_setting(STORE_SECTION, HIDDEN_KEY, serde_json::json!(hidden));
+        cx.notify();
     }
 
     pub(crate) fn panel_width(&self, viewport_width: f32) -> f32 {

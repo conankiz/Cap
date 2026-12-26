@@ -143,11 +143,10 @@ const RULER_SUBDIVISIONS: usize = 10;
 const MAX_RULER_TICKS: usize = 512;
 const TIMECODE_FPS: u64 = 60;
 /// The gutter cell: a 22px tile at 4px of left padding, then the label.
-const TRACK_TILE_SIZE: f32 = 26.;
 /// Room kept right of the label for the lane's delete button, which sits
 /// 24px in from the gutter's edge, so a label never runs under it.
-const TRACK_DELETE_CLEARANCE: f32 = 28.;
-const TRACK_TILE_INSET: f32 = 4.;
+const TRACK_DELETE_CLEARANCE: f32 = 50.;
+const TRACK_NAME_INSET: f32 = 28.;
 /// How far a paused hold's well sits in from the clip's edges and its own.
 const HOLD_INSET_X: f32 = 3.;
 const HOLD_INSET_Y: f32 = 6.;
@@ -214,14 +213,16 @@ pub mod track_color {
     pub const ZOOM: u32 = 0x6c50de;
     pub const CAPTION: u32 = 0x0a6ea9;
     pub const KEYBOARD: u32 = 0xb44b0b;
-    pub const STYLE: u32 = 0xa33fba;
-    pub const IMAGE: u32 = 0x945c07;
-    pub const TEXT: u32 = 0x0e7768;
-    pub const MASK: u32 = 0xc63838;
-    pub const SHAPE: u32 = 0x5a6787;
+    pub const STYLE: u32 = 0x51506e;
+    pub const IMAGE: u32 = 0x46586b;
+    pub const TEXT: u32 = 0x46586b;
+    pub const MASK: u32 = 0x46586b;
+    pub const SHAPE: u32 = 0x46586b;
     pub const SCENE: u32 = 0x5e6f12;
     pub const AUDIO: u32 = 0x1b7940;
     pub const THREE_D: u32 = 0xbe3b69;
+    pub const SELECTED: u32 = 0xf0b13c;
+    pub const PLAYHEAD: u32 = 0x7fa5a8;
     pub const MUTED: u32 = 0x5f606a;
 }
 
@@ -1426,6 +1427,7 @@ pub enum SegmentDetail {
     /// `TL/MaskTrack.tsx:349-350`.
     Mask {
         label: &'static str,
+        icon: &'static str,
     },
     /// The shape's kind, and its stroke (or fill) colour as a swatch.
     Shape {
@@ -1514,6 +1516,8 @@ pub struct TimelineModel {
     pub style: Vec<Segment>,
     pub image: Vec<Segment>,
     pub rows: Vec<TrackRow>,
+    /// Overlay tracks drawn on another track's row, as `(row, track)`.
+    pub row_guests: Vec<(TrackRow, TrackRow)>,
     pub clips: Vec<Segment>,
     pub zoom: Vec<Segment>,
     pub scene: Vec<Segment>,
@@ -1605,6 +1609,42 @@ impl TimelineModel {
 
     pub fn track_height(&self) -> f32 {
         row_height()
+    }
+
+    /// The tracks one row draws, its own first.
+    pub fn row_tracks(&self, row: TrackRow) -> impl Iterator<Item = TrackRow> + '_ {
+        std::iter::once(row).chain(
+            self.row_guests
+                .iter()
+                .filter(move |(host, _)| *host == row)
+                .map(|(_, guest)| *guest),
+        )
+    }
+
+    pub fn row_is_shared(&self, row: TrackRow) -> bool {
+        self.row_guests.iter().any(|(host, _)| *host == row)
+    }
+
+    /// The index of the row that draws `track`.
+    pub fn row_index(&self, track: TrackRow) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| self.row_tracks(*row).any(|member| member == track))
+    }
+
+    /// Rows count up from the video at the bottom.
+    pub fn row_name(&self, row: TrackRow) -> SharedString {
+        let index = self.row_index(row).unwrap_or(0);
+        tr::editor::timeline::track::numbered(self.rows.len() - index).into()
+    }
+
+    /// Every overlay track on the timeline, top first.
+    pub fn overlay_tracks(&self) -> Vec<OverlayTrack> {
+        self.rows
+            .iter()
+            .flat_map(|row| self.row_tracks(*row))
+            .filter_map(|row| row.kind.overlay_track(row.lane))
+            .collect()
     }
 
     fn segments_for(&self, row: TrackRow) -> &[Segment] {
@@ -1744,8 +1784,12 @@ impl TimelineModel {
                 lane: segment.track,
                 detail: SegmentDetail::Mask {
                     label: match segment.mask_type {
-                        MaskKind::Sensitive => tr::editor::timeline::segment::sensitive(),
+                        MaskKind::Sensitive => crate::editor_panels::mask_effect(segment).label(),
                         MaskKind::Highlight => tr::editor::timeline::segment::highlight(),
+                    },
+                    icon: match segment.mask_type {
+                        MaskKind::Sensitive => "icons/droplet.svg",
+                        MaskKind::Highlight => "icons/focus.svg",
                     },
                 },
             })
@@ -1879,6 +1923,7 @@ impl TimelineModel {
             style,
             image,
             rows: Vec::new(),
+            row_guests: Vec::new(),
             clips,
             zoom,
             scene,
@@ -1899,7 +1944,7 @@ impl TimelineModel {
             waveform_paths: Arc::default(),
             clip_ghost_gap: None,
         };
-        model.rows = build_rows(
+        (model.rows, model.row_guests) = build_rows(
             config,
             &model,
             has_camera,
@@ -1925,7 +1970,7 @@ impl TimelineModel {
         platform: Option<&cap_project::Platform>,
     ) -> Self {
         let mut model = Self::build_for(config, has_camera, multiple_clips, platform);
-        model.rows = build_rows(config, &model, has_camera, lanes);
+        (model.rows, model.row_guests) = build_rows(config, &model, has_camera, lanes);
         model
     }
 }
@@ -1981,29 +2026,7 @@ fn build_rows(
     model: &TimelineModel,
     has_camera: bool,
     lanes: &TrackLanes,
-) -> Vec<TrackRow> {
-    let mut rows = vec![TrackRow {
-        kind: TrackKind::Clip,
-        lane: 0,
-    }];
-    if lanes.caption {
-        rows.push(TrackRow {
-            kind: TrackKind::Caption,
-            lane: 0,
-        });
-    }
-    if lanes.keyboard {
-        rows.push(TrackRow {
-            kind: TrackKind::Keyboard,
-            lane: 0,
-        });
-    }
-    for lane in (0..lane_count(&model.style).max(lanes.style)).rev() {
-        rows.push(TrackRow {
-            kind: TrackKind::Style,
-            lane,
-        });
-    }
+) -> (Vec<TrackRow>, Vec<(TrackRow, TrackRow)>) {
     let mut overlay_tracks = Vec::new();
     for (kind, segments, count) in [
         (TrackKind::Text, &model.text, lanes.text),
@@ -2017,35 +2040,49 @@ fn build_rows(
                 .filter_map(|lane| kind.overlay_track(lane)),
         );
     }
-    rows.extend(
-        config
-            .resolved_overlay_order(&overlay_tracks)
-            .into_iter()
-            .map(TrackRow::from_overlay_track),
-    );
+    let mut rows: Vec<TrackRow> = Vec::new();
+    let mut guests = Vec::new();
+    for track in config.resolved_overlay_order(&overlay_tracks) {
+        let shared = config.overlay_row(track);
+        let row = TrackRow::from_overlay_track(track);
+        let host = rows.iter().copied().find(|host| {
+            host.kind
+                .overlay_track(host.lane)
+                .is_some_and(|host| shared.contains(&host))
+        });
+        match host {
+            Some(host) => guests.push((host, row)),
+            None => rows.push(row),
+        }
+    }
+    for lane in (0..lane_count(&model.style).max(lanes.style)).rev() {
+        rows.push(TrackRow {
+            kind: TrackKind::Style,
+            lane,
+        });
+    }
     for lane in (0..lane_count(&model.audio).max(lanes.audio)).rev() {
         rows.push(TrackRow {
             kind: TrackKind::Audio,
             lane,
         });
     }
-    rows.push(TrackRow {
-        kind: TrackKind::Zoom,
-        lane: 0,
-    });
-    if lanes.three_d {
-        rows.push(TrackRow {
-            kind: TrackKind::ThreeD,
-            lane: 0,
-        });
+    for (shown, kind) in [
+        (lanes.caption, TrackKind::Caption),
+        (lanes.keyboard, TrackKind::Keyboard),
+        (
+            lanes.scene && scene_available(config, has_camera),
+            TrackKind::Scene,
+        ),
+        (lanes.three_d, TrackKind::ThreeD),
+        (true, TrackKind::Zoom),
+        (true, TrackKind::Clip),
+    ] {
+        if shown {
+            rows.push(TrackRow { kind, lane: 0 });
+        }
     }
-    if lanes.scene && scene_available(config, has_camera) {
-        rows.push(TrackRow {
-            kind: TrackKind::Scene,
-            lane: 0,
-        });
-    }
-    rows
+    (rows, guests)
 }
 
 /// `getUsedTrackCount` (`ED/timelineTracks.ts:39-48`): the highest lane index
@@ -2206,6 +2243,9 @@ pub struct TimelineView {
     /// `editorState.previewTime` -- the hover ghost. `None` while playing or
     /// with the pointer outside the content column (`TL/index.tsx:1170-1188`).
     pub preview_time: Option<f64>,
+    /// Where the pointer is over the content column. Create ghosts follow it;
+    /// the picture and the playhead do not.
+    pub pointer_time: Option<f64>,
     /// `editorState.timeline.hoveredTrack` (`ED/context.ts:1500`). Read by the
     /// zoom and 3D tracks to decide whether to draw their new-segment ghost
     /// (`TL/ZoomTrack.tsx:107`, `TL/ThreeDTrack.tsx:135`).
@@ -2219,6 +2259,7 @@ impl Default for TimelineView {
             transform: Transform::default(),
             playhead: 0.,
             preview_time: None,
+            pointer_time: None,
             hovered_track: None,
             playing: false,
         }
@@ -2300,63 +2341,25 @@ impl SegmentUi<'_> {
 // Rendering
 // ---------------------------------------------------------------------------
 
-/// The gutter cell: a tinted 22px tile carrying the track's glyph, then the
-/// track's name. The saturated pill the source draws
-/// (`TL/TrackManager.tsx:264-281`) is gone.
-pub fn track_chip(theme: &Theme, kind: TrackKind) -> impl IntoElement {
+/// The gutter cell: the track's name, clear of the reorder grip on its left
+/// and the row's buttons on its right.
+fn track_name(name: SharedString) -> impl IntoElement {
     div()
         .w_full()
         .h_full()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.))
-        .pl(px(TRACK_TILE_INSET))
+        .pl(px(TRACK_NAME_INSET))
         .pr(px(TRACK_DELETE_CLEARANCE))
-        .child(track_tile(theme, kind))
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(px(12.))
                 .line_height(px(16.))
-                .child(kind.label()),
-        )
-}
-
-/// The track's tile: a small piece of its own segment, the same gradient,
-/// lit edge and ring, with a white glyph.
-pub fn track_tile(theme: &Theme, kind: TrackKind) -> gpui::Div {
-    div()
-        .flex_none()
-        .size(px(TRACK_TILE_SIZE))
-        .rounded(px(7.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(seg_fill_sheen(theme, kind.color()))
-        .shadow(vec![
-            gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 1., 0.22),
-                offset: gpui::point(px(0.), px(1.)),
-                blur_radius: px(0.),
-                spread_radius: px(0.),
-                inset: true,
-            },
-            gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 1., 0.1),
-                offset: gpui::point(px(0.), px(0.)),
-                blur_radius: px(0.),
-                spread_radius: px(1.),
-                inset: true,
-            },
-        ])
-        .child(
-            svg()
-                .path(kind.icon())
-                .size(px(14.))
-                .flex_none()
-                .text_color(gpui::hsla(0., 0., 1., 0.95)),
+                .font_weight(FontWeight::MEDIUM)
+                .child(name),
         )
 }
 
@@ -2610,7 +2613,9 @@ pub fn render_row(
     ui: SegmentUi<'_>,
 ) -> AnyElement {
     let height = model.track_height();
-    let selected = ui.row_selected(model, row);
+    let selected = model
+        .row_tracks(row)
+        .any(|track| ui.row_selected(model, track));
     let active_bg = Hsla::from(theme.editor.ctl);
     let active_text = Hsla::from(theme.editor.text_1);
     div()
@@ -2634,7 +2639,7 @@ pub fn render_row(
                 .flex_none()
                 .relative()
                 .bg(Hsla::from(gpui::rgb(track_color::GUTTER)))
-                .child(track_chip(theme, row.kind)),
+                .child(track_name(model.row_name(row))),
         )
         .child(
             div()
@@ -2652,15 +2657,17 @@ pub fn render_row(
                         .h(px(1.))
                         .bg(Hsla::from(theme.editor.line)),
                 )
-                .child(render_track_content(
-                    theme,
-                    model,
-                    row,
-                    view,
-                    viewport_width,
-                    height,
-                    ui,
-                )),
+                .children(model.row_tracks(row).map(|track| {
+                    div().absolute().inset_0().child(render_track_content(
+                        theme,
+                        model,
+                        track,
+                        view,
+                        viewport_width,
+                        height,
+                        ui,
+                    ))
+                })),
         )
         .into_any_element()
 }
@@ -2687,8 +2694,13 @@ pub fn render_segment_glows(
     let height = model.track_height();
     let dark = theme.is_dark();
     let mut glows = Vec::new();
-    for (row_index, row) in model.rows.iter().enumerate() {
-        let segments = model.segments_for(*row);
+    for (row_index, row) in model
+        .rows
+        .iter()
+        .enumerate()
+        .flat_map(|(index, row)| model.row_tracks(*row).map(move |track| (index, track)))
+    {
+        let segments = model.segments_for(row);
         let visible_ends = if row.kind == TrackKind::Keyboard {
             keyboard_visible_ends(segments, secs_per_pixel)
         } else {
@@ -2896,7 +2908,7 @@ fn render_track_content(
         && !ui.marker_mode
         && !ui.hovering_generate_zoom
         && view.hovered_track == Some(TrackKind::Zoom)
-        && let Some(preview) = view.preview_time
+        && let Some(preview) = view.pointer_time
         && let Some(ghost) = new_zoom_segment(model, preview, secs_per_pixel)
     {
         content = content.child(render_gap_ghost(
@@ -2933,7 +2945,7 @@ fn render_track_content(
         && ui.camera3d_preview.is_empty()
         && !segments.is_empty()
         && view.hovered_track == Some(TrackKind::ThreeD)
-        && let Some(preview) = view.preview_time
+        && let Some(preview) = view.pointer_time
         && let Some(ghost) = new_camera3d_ghost(model, preview)
     {
         content = content.child(render_camera3d_ghost(
@@ -3558,7 +3570,7 @@ fn render_segment(
         );
         Some(f64::from(thumb_width + THUMB_INSET))
     } else {
-        (kind == TrackKind::Clip && !has_holds).then_some(0.)
+        (kind != TrackKind::Keyboard && !has_holds).then_some(0.)
     };
     fill = fill.child(render_label(
         theme,
@@ -3662,8 +3674,8 @@ fn render_segment(
                 .map(|border| {
                     if selected || (split_mode && hovered) {
                         border
-                            .border(px(1.5))
-                            .border_color(gpui::hsla(0., 0., 1., 0.9))
+                            .border(px(2.))
+                            .border_color(gpui::rgb(track_color::SELECTED))
                     } else {
                         border.border_1().border_color(seg_border(
                             theme,
@@ -4367,6 +4379,14 @@ fn label_row() -> gpui::Div {
         .max_w_full()
 }
 
+fn label_icon(theme: &Theme, color: Hsla, icon: &'static str) -> impl IntoElement {
+    svg()
+        .path(icon)
+        .size(px(12.))
+        .flex_none()
+        .text_color(seg_label(theme, color))
+}
+
 fn label_primary(theme: &Theme, color: Hsla) -> gpui::Div {
     div()
         .min_w_0()
@@ -4659,6 +4679,16 @@ fn label_body(
             SegmentDetail::Style { name, .. } | SegmentDetail::Image { name, .. },
             LabelTier::Full | LabelTier::Compact,
         ) => label_row()
+            .gap(px(6.))
+            .child(label_icon(
+                theme,
+                color,
+                if matches!(segment.detail, SegmentDetail::Image { .. }) {
+                    "icons/image.svg"
+                } else {
+                    "icons/palette.svg"
+                },
+            ))
             .child(label_primary(theme, color).child(name.clone()))
             .into_any_element(),
         (SegmentDetail::Style { .. }, LabelTier::Glyph) => {
@@ -4822,6 +4852,9 @@ fn label_body(
             LabelTier::Full | LabelTier::Compact,
         ) => label_row()
             .gap(px(6.))
+            .when(!*fullscreen, |this| {
+                this.child(label_icon(theme, color, "icons/type.svg"))
+            })
             // A fullscreen text pauses the video: it leads with the same
             // glyph as the hold it cuts into the clip.
             .when(*fullscreen, |this| {
@@ -4848,11 +4881,18 @@ fn label_body(
         }
 
         // -- Mask (`TL/MaskTrack.tsx:481-495`) ----------------------------
-        (SegmentDetail::Mask { label }, LabelTier::Full) => label_row()
-            .child(label_primary(theme, color).child(tr::editor::timeline::track::mask()))
-            .child(label_secondary(theme, color).child(*label))
+        (SegmentDetail::Mask { label, icon }, LabelTier::Full) => label_row()
+            .gap(px(6.))
+            .child(
+                svg()
+                    .path(*icon)
+                    .size(px(12.))
+                    .flex_none()
+                    .text_color(seg_label(theme, color)),
+            )
+            .child(label_primary(theme, color).child(*label))
             .into_any_element(),
-        (SegmentDetail::Mask { label }, LabelTier::Compact) => label_row()
+        (SegmentDetail::Mask { label, .. }, LabelTier::Compact) => label_row()
             .child(label_primary(theme, color).child(*label))
             .into_any_element(),
         // The mask track passes no `glyph`.
@@ -5007,18 +5047,33 @@ pub fn ghost_offset(view: TimelineView, content_width: f32) -> Option<f32> {
         .map(|time| ((time - view.transform.position) / secs_per_pixel) as f32)
 }
 
-/// The playhead: a 1px column from the ruler's baseline to the bottom of the
-/// card, with a 12px head ringed in the card's own colour so it reads as a
-/// knob rather than a dot on the line. gpui has no outline, so the ring is a
-/// wider circle of card painted under the head.
+/// The playhead: a 1px column from the ruler down, under a block-shaped head
+/// to drag it by.
 pub fn render_playhead(theme: &Theme, x: f32, opacity: f32) -> AnyElement {
-    let color = Hsla::from(theme.editor.playhead);
-    render_line(
-        color,
-        x,
-        opacity,
-        Some((12., color, theme.editor.window.into())),
-    )
+    const HEAD_WIDTH: f32 = 17.;
+    const HEAD_HEIGHT: f32 = 15.;
+    div()
+        .absolute()
+        .left(px(TIMELINE_PADDING + TRACK_GUTTER + x))
+        .top(px(PLAYHEAD_TOP_OFFSET))
+        .bottom_0()
+        .w(px(1.))
+        .opacity(opacity)
+        .bg(Hsla::from(theme.editor.text_1))
+        .child(
+            div()
+                .absolute()
+                .top(px(-HEAD_HEIGHT / 2.))
+                .left(px((1. - HEAD_WIDTH) / 2.))
+                .w(px(HEAD_WIDTH))
+                .h(px(HEAD_HEIGHT))
+                .rounded_t(px(2.))
+                .rounded_b(px(7.))
+                .border_1()
+                .border_color(Hsla::from(theme.editor.text_1))
+                .bg(gpui::rgb(track_color::PLAYHEAD)),
+        )
+        .into_any_element()
 }
 
 /// The hover preview line (`TL/index.tsx:1255-1277`).
@@ -5880,7 +5935,10 @@ mod tests {
             start: 0.,
             end: 1.,
             lane,
-            detail: SegmentDetail::Mask { label: "Highlight" },
+            detail: SegmentDetail::Mask {
+                label: "Highlight",
+                icon: "icons/focus.svg",
+            },
         };
         assert_eq!(lane_count(&[]), 0);
         assert_eq!(lane_count(&[segment(0)]), 1);
@@ -6071,7 +6129,7 @@ mod tests {
     }
 
     #[test]
-    fn the_row_order_is_the_sources_mount_order() {
+    fn the_video_is_the_bottom_row_with_overlays_on_top() {
         let config: ProjectConfiguration = serde_json::from_value(serde_json::json!({
             "timeline": {
                 "segments": [{ "recordingSegment": 0, "timescale": 1.0, "start": 0.0, "end": 20.0 }],
@@ -6102,19 +6160,19 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                (TrackKind::Clip, 0),
-                // Captions: no settings block, but the project has a caption
-                // segment, which is the fallback (`ED/context.ts:1414-1416`).
-                (TrackKind::Caption, 0),
-                (TrackKind::Keyboard, 0),
                 (TrackKind::Text, 2),
                 (TrackKind::Text, 1),
                 (TrackKind::Text, 0),
                 (TrackKind::Mask, 0),
                 (TrackKind::Audio, 0),
-                (TrackKind::Zoom, 0),
-                (TrackKind::ThreeD, 0),
+                // Captions: no settings block, but the project has a caption
+                // segment, which is the fallback (`ED/context.ts:1414-1416`).
+                (TrackKind::Caption, 0),
+                (TrackKind::Keyboard, 0),
                 (TrackKind::Scene, 0),
+                (TrackKind::ThreeD, 0),
+                (TrackKind::Zoom, 0),
+                (TrackKind::Clip, 0),
             ]
         );
         assert_eq!(model.track_height(), TRACK_HEIGHT);

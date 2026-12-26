@@ -80,6 +80,7 @@ use crate::{
 };
 
 mod blank_start;
+mod canvas_view;
 mod clip_reorder;
 mod enhance;
 mod frame;
@@ -88,6 +89,7 @@ mod loading;
 mod markers;
 mod quick_tools;
 mod scenes;
+mod shared_rows;
 mod snap;
 mod style_preset_ui;
 mod timeline_tools;
@@ -1211,6 +1213,7 @@ struct PreviewFrameView {
     frame_size: (f32, f32),
     frame_rect: crate::editor_canvas::CanvasRect,
     canvas_px: PreviewCanvasPx,
+    canvas_view: Rc<Cell<canvas_view::CanvasView>>,
     paints: Rc<PreviewPaints>,
     editor: WeakEntity<EditorWindow>,
     stats: Option<Arc<PumpStats>>,
@@ -1225,6 +1228,7 @@ impl PreviewFrameView {
     fn new(
         frame_rect: crate::editor_canvas::CanvasRect,
         canvas_px: PreviewCanvasPx,
+        canvas_view: Rc<Cell<canvas_view::CanvasView>>,
         paints: Rc<PreviewPaints>,
         editor: WeakEntity<EditorWindow>,
     ) -> Self {
@@ -1233,6 +1237,7 @@ impl PreviewFrameView {
             frame_size: (1920., 1080.),
             frame_rect,
             canvas_px,
+            canvas_view,
             paints,
             editor,
             stats: None,
@@ -1277,6 +1282,7 @@ impl Render for PreviewFrameView {
         let frame_size = self.frame_size;
         let frame_rect = self.frame_rect.clone();
         let canvas_px = self.canvas_px.clone();
+        let canvas_view = self.canvas_view.get();
         let paints = self.paints.clone();
         let editor = self.editor.clone();
         let painted = self.stats.clone();
@@ -1287,31 +1293,13 @@ impl Render for PreviewFrameView {
         gpui::canvas(
             |bounds, _window, _cx| bounds,
             move |_, bounds, window, cx| {
-                let container_width: f32 = bounds.size.width.into();
-                let container_height: f32 = bounds.size.height.into();
-                let (width, height) = letterbox(
-                    (
-                        (container_width - STAGE_INSET * 2.).max(0.),
-                        (container_height - STAGE_INSET * 2.).max(0.),
-                    ),
-                    frame_size,
-                );
-                let fitted = gpui::Bounds {
-                    origin: gpui::point(
-                        bounds.origin.x + px((container_width - width) / 2.),
-                        bounds.origin.y + px((container_height - height) / 2.),
-                    ),
-                    size: gpui::size(px(width), px(height)),
-                };
+                let fitted = canvas_view.place(bounds, frame_size);
                 frame_rect.set(Some(crate::editor_canvas::PlayerFrame {
                     container: bounds,
                     frame: fitted,
                 }));
                 let scale = window.scale_factor() * crate::editor_latency::backing_scale();
-                let device = [
-                    (width * scale).round() as u32,
-                    (height * scale).round() as u32,
-                ];
+                let device = canvas_view::canvas_render_px(fitted.size, scale);
                 if canvas_px.replace(Some(device)) != Some(device) {
                     let editor = editor.clone();
                     cx.defer(move |cx| {
@@ -2036,7 +2024,6 @@ struct Drag {
     multi: bool,
     /// The time the press landed on, for the `handleUpdatePlayhead` a
     /// selection carries with it (`TL/ZoomTrack.tsx:478`).
-    press_time: f64,
     /// Whether this drag took `projectHistory.pause()` and owes a resume.
     paused: bool,
 }
@@ -2217,6 +2204,8 @@ pub struct EditorWindow {
     /// The live segment drag, if any.
     drag: Option<Drag>,
     lane_reorder: Option<LaneReorder>,
+    row_drop: Option<shared_rows::RowDrop>,
+    canvas: canvas_view::CanvasControls,
     /// Generation guard for the 60Hz playback redraw ticker.
     playback_tick: u64,
     /// `isGeneratingAutoZoom` / `sessionDismissedGenerateZoomPrompt`
@@ -2362,6 +2351,10 @@ pub struct EditorWindow {
     /// The armed draw tool: the next press on the preview draws this kind.
     pub(crate) shape_tool: Option<cap_project::ShapeKind>,
     pub(crate) shape_tool_menu: bool,
+    /// The colour the armed highlight box is drawn in.
+    pub(crate) marker_color: Option<&'static str>,
+    /// How the hide tool covers the next area drawn with it.
+    hide_effect: crate::editor_panels::MaskEffect,
     pub(crate) shape_tool_trigger: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// What a new shape is: the kind last drawn, added or picked.
     pub(crate) last_shape_kind: cap_project::ShapeKind,
@@ -2775,6 +2768,8 @@ enum ToolbarMenu {
     CaptionDownload,
     AddClips,
     FrameImage,
+    CanvasZoom,
+    Blur,
 }
 
 struct OpenToolbarMenu {
@@ -2922,6 +2917,7 @@ impl EditorWindow {
         ));
         let markers_state = markers::MarkersState::new(window, cx, &mut text_events);
         let player_frame_rect = crate::editor_canvas::canvas_rect_cell();
+        let canvas = canvas_view::CanvasControls::default();
         let preview_canvas_px = PreviewCanvasPx::default();
         let preview_paints = Rc::new(PreviewPaints::default());
         let preview = cx.new({
@@ -2929,7 +2925,8 @@ impl EditorWindow {
             let canvas_px = preview_canvas_px.clone();
             let paints = preview_paints.clone();
             let editor = cx.entity().downgrade();
-            move |_| PreviewFrameView::new(frame_rect, canvas_px, paints, editor)
+            let canvas_view = canvas.view.clone();
+            move |_| PreviewFrameView::new(frame_rect, canvas_px, canvas_view, paints, editor)
         });
         let editor = cx.entity();
         let header = cx.new({
@@ -3059,6 +3056,8 @@ impl EditorWindow {
             hovered_gutter: None,
             drag: None,
             lane_reorder: None,
+            row_drop: None,
+            canvas,
             playback_tick: 0,
             generating_auto_zoom: false,
             auto_zoom_message: None,
@@ -3121,6 +3120,8 @@ impl EditorWindow {
             mask_drag: None,
             shape_tool: None,
             shape_tool_menu: false,
+            marker_color: None,
+            hide_effect: crate::editor_panels::MaskEffect::Blur,
             shape_tool_trigger: Rc::new(std::cell::Cell::new(None)),
             last_shape_kind: cap_project::ShapeKind::Arrow,
             shape_clipboard: Vec::new(),
@@ -3175,6 +3176,9 @@ impl EditorWindow {
     /// (`Editor.tsx:515-519`), floored at zero.
     /// Where the playhead stands, for the panels that mark the pose on it.
     fn player_width(&self, viewport_width: f32) -> f32 {
+        if self.panel_hidden() && !overlay_side_panel(viewport_width) {
+            return (viewport_width - 16. - 2.).max(0.);
+        }
         editor_player_width(viewport_width, self.panel_width(viewport_width))
     }
 
@@ -5994,27 +5998,30 @@ impl EditorWindow {
             .map(|stats| stats.presented.load(Ordering::Relaxed))
     }
 
-    /// `onMouseMove` on the timeline container (`TL/index.tsx:1170-1188`):
-    /// while paused, the pointer's time becomes `previewTime`; outside the
-    /// content column, and at all times while playing, it is cleared.
+    /// The pointer over the timeline moves the create ghosts and nothing else:
+    /// the picture only follows the playhead.
     pub(crate) fn timeline_hover(&mut self, x: f32, window: &mut Window, cx: &mut Context<Self>) {
-        // `if (editorState.playing) return;` -- the handler bails *before* it
-        // writes, so a preview time set while paused survives a play rather
-        // than being cleared. The ghost is hidden by the render's own
-        // `!editorState.playing` gate instead (`TL/index.tsx:1246-1253`).
         if self.playing || self.drag.is_some() || self.minimap_drag.is_some() {
             return;
         }
         let viewport_width: f32 = window.viewport_size().width.into();
+        self.clear_timeline_preview(cx);
         let next = timeline::preview_time_from_x(x, viewport_width, self.view.transform);
-        if next != self.view.preview_time {
-            self.view.preview_time = next;
-            self.emit_preview_frame();
-            self.invalidate_playhead_chrome(cx);
+        if next != self.view.pointer_time {
+            self.view.pointer_time = next;
+            self.invalidate_playhead_layer(cx);
         }
     }
 
     fn timeline_hover_leave(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.view.pointer_time.take().is_some() {
+            self.invalidate_playhead_layer(cx);
+        }
+        self.clear_timeline_preview(cx);
+    }
+
+    /// Drops the frame a trim left on screen and shows the playhead's again.
+    fn clear_timeline_preview(&mut self, cx: &mut Context<Self>) {
         if self.playing || self.view.preview_time.is_none() {
             return;
         }
@@ -6403,6 +6410,7 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.row_drop = None;
         if event.button != MouseButton::Left || self.transport.is_none() {
             return;
         }
@@ -6428,13 +6436,8 @@ impl EditorWindow {
         } else {
             self.total_duration()
         };
-        let hit = edits::hit_test(
-            &timeline::drawn_segments(kind, self.timeline.segments(kind), secs_per_pixel),
-            lane,
-            x,
-            position,
-            secs_per_pixel,
-        );
+        let row = TrackRow { kind, lane };
+        let (TrackRow { kind, lane }, hit) = self.row_hit(row, x, secs_per_pixel);
         let press_time = timeline::time_from_x(
             f32::from(event.position.x),
             viewport_width,
@@ -6497,7 +6500,8 @@ impl EditorWindow {
                         | TrackKind::Shape
                         | TrackKind::Mask
                         | TrackKind::Scene
-                ) {
+                ) && !self.timeline.row_is_shared(row)
+                {
                     // Adding waits for the release, so a drag from empty lane
                     // space can become a marquee instead.
                     let time = if kind == TrackKind::Scene {
@@ -6590,6 +6594,12 @@ impl EditorWindow {
         } else {
             None
         };
+        let row_neighbours = self.row_neighbours(TrackRow { kind, lane }, index);
+        let (near, near_lane, near_index) = row_neighbours
+            .as_ref()
+            .map_or((segments, lane, index), |(near, index)| {
+                (near.as_slice(), 0, *index)
+            });
         let kind_of_drag = match (kind, hit) {
             // The clip's handles: recording-domain, no promotion threshold, no
             // selection on release.
@@ -6602,7 +6612,7 @@ impl EditorWindow {
             (TrackKind::Clip, Hit::Body { .. }) => None,
             (_, Hit::Handle { start: true, .. }) => {
                 let min = edits::min_segment_duration(kind, secs_per_pixel);
-                let bounds = edits::trim_start_bounds(segments, lane, index, min, total);
+                let bounds = edits::trim_start_bounds(near, near_lane, near_index, min, total);
                 Some(DragKind::TrimStart {
                     start,
                     bounds: audio_segment.map_or(bounds, |segment| {
@@ -6612,7 +6622,7 @@ impl EditorWindow {
             }
             (_, Hit::Handle { start: false, .. }) => {
                 let min = edits::min_segment_duration(kind, secs_per_pixel);
-                let bounds = edits::trim_end_bounds(segments, lane, index, min, total);
+                let bounds = edits::trim_end_bounds(near, near_lane, near_index, min, total);
                 Some(DragKind::TrimEnd {
                     end: drawn_end,
                     bounds: audio_segment.map_or(bounds, |segment| {
@@ -6623,7 +6633,7 @@ impl EditorWindow {
             (_, Hit::Body { .. }) => Some(DragKind::Move {
                 start,
                 end,
-                bounds: edits::move_bounds(segments, lane, index, total),
+                bounds: edits::move_bounds(near, near_lane, near_index, total),
             }),
             (_, Hit::Empty) => None,
         };
@@ -6647,13 +6657,7 @@ impl EditorWindow {
         );
         let Some(drag_kind) = kind_of_drag else {
             self.commit_clip_rename(window, cx);
-            self.press_clip_body(
-                index,
-                f32::from(event.position.x),
-                modifiers,
-                press_time,
-                cx,
-            );
+            self.press_clip_body(index, f32::from(event.position.x), modifiers, cx);
             return;
         };
 
@@ -6675,7 +6679,6 @@ impl EditorWindow {
             selects_on_click: !clip_handle,
             shift: modifiers.0,
             multi: modifiers.1,
-            press_time,
             paused: true,
         });
         cx.notify();
@@ -6910,12 +6913,25 @@ impl EditorWindow {
             return;
         }
         let rows = self.lane_reorder_rows(reorder.source);
-        let changed = if let Some(from) = reorder.source.kind.overlay_track(reorder.source.lane) {
-            let available = rows
-                .iter()
+        let changed = if reorder
+            .source
+            .kind
+            .overlay_track(reorder.source.lane)
+            .is_some()
+        {
+            let available = self.timeline.overlay_tracks();
+            let moved = self
+                .timeline
+                .row_tracks(reorder.source)
                 .filter_map(|row| row.kind.overlay_track(row.lane))
                 .collect::<Vec<_>>();
-            edits::reorder_overlay_track(&mut self.project, &available, from, reorder.target_index)
+            let above = rows
+                .iter()
+                .filter(|row| **row != reorder.source)
+                .take(reorder.target_index)
+                .map(|row| self.timeline.row_tracks(*row).count())
+                .sum();
+            edits::reorder_overlay_row(&mut self.project, &available, &moved, above)
         } else {
             rows.get(reorder.target_index).is_some_and(|target| {
                 self.project.timeline.as_mut().is_some_and(|timeline| {
@@ -7077,7 +7093,6 @@ impl EditorWindow {
             selects_on_click: false,
             shift: false,
             multi: false,
-            press_time: preview,
             paused: true,
         });
         cx.notify();
@@ -8660,6 +8675,7 @@ impl EditorWindow {
             window,
             cx,
         );
+        self.update_row_drop(event.position, event.modifiers.shift, window, cx);
     }
 
     fn release_timeline_pointer(
@@ -8730,7 +8746,6 @@ impl EditorWindow {
                 drag.multi,
             );
             self.set_selection(selection, cx);
-            self.seek_to_time(drag.press_time, cx);
         }
 
         if drag.moved && drag.track == TrackKind::Caption {
@@ -8742,6 +8757,10 @@ impl EditorWindow {
             self.synchronize_caption_track(false);
             self.rebuild_timeline();
             self.publish_project();
+        }
+
+        if matches!(drag.kind, DragKind::Move { .. }) {
+            self.finish_row_drop(drag.track, drag.index, window, cx);
         }
 
         if drag.paused {
@@ -8809,13 +8828,8 @@ impl EditorWindow {
         let secs_per_pixel = self.secs_per_pixel(viewport_width);
         let x = self.content_x(window_x);
         let position = self.view.transform.position;
-        let hit = edits::hit_test(
-            &timeline::drawn_segments(kind, self.timeline.segments(kind), secs_per_pixel),
-            lane,
-            x,
-            position,
-            secs_per_pixel,
-        );
+        let (TrackRow { kind, lane }, hit) =
+            self.row_hit(TrackRow { kind, lane }, x, secs_per_pixel);
 
         let hovered = match hit {
             Hit::Body { index } | Hit::Handle { index, .. } => Some((kind, lane, index)),
@@ -9011,12 +9025,7 @@ impl EditorWindow {
         {
             self.set_selection(None, cx);
         }
-        let available = self
-            .timeline
-            .rows
-            .iter()
-            .filter_map(|row| row.kind.overlay_track(row.lane))
-            .collect::<Vec<_>>();
+        let available = self.timeline.overlay_tracks();
         self.edit_timeline_project(
             |project| edits::delete_track_lane_and_order(project, &available, kind, lane),
             window,
@@ -9055,6 +9064,15 @@ impl EditorWindow {
         self.rebuild_timeline();
         self.note_edit("delete-track", Some(kind));
         cx.notify();
+    }
+
+    fn delete_track_row(&mut self, row: TrackRow, window: &mut Window, cx: &mut Context<Self>) {
+        self.history.pause();
+        for track in self.timeline.row_tracks(row).collect::<Vec<_>>() {
+            self.delete_track_lane(track.kind, track.lane, window, cx);
+        }
+        let config = self.project.clone();
+        self.history.resume(&config);
     }
 
     /// `handleDeleteSingleTrack` (`TL/index.tsx:557-620`): caption and
@@ -9885,6 +9903,8 @@ impl EditorWindow {
                 ui::MenuItem::new(tr::editor::clips::import_mp4(), false),
             ],
             ToolbarMenu::FrameImage => self.frame_image_menu_items(),
+            ToolbarMenu::CanvasZoom => self.canvas_zoom_items(),
+            ToolbarMenu::Blur => self.blur_menu_items(),
         }
     }
 
@@ -10039,6 +10059,8 @@ impl EditorWindow {
                 _ => {}
             },
             ToolbarMenu::FrameImage => self.choose_frame_image_item(index, window, cx),
+            ToolbarMenu::CanvasZoom => self.choose_canvas_zoom(index, window, cx),
+            ToolbarMenu::Blur => self.choose_blur(index, window, cx),
         }
         cx.notify();
         window.refresh();
@@ -10056,6 +10078,8 @@ impl EditorWindow {
                     ToolbarMenu::CaptionDownload => px(160.),
                     ToolbarMenu::AddClips => px(180.),
                     ToolbarMenu::FrameImage => px(220.),
+                    ToolbarMenu::CanvasZoom => px(140.),
+                    ToolbarMenu::Blur => px(180.),
                 })
                 .on_select(cx.listener(move |this, index: &usize, window, cx| {
                     this.choose_toolbar_menu(kind, *index, window, cx);
@@ -10861,6 +10885,7 @@ impl EditorWindow {
                         .cloned()
                         .collect();
                     edits::place_segment_at_time(&lane_segments, time, length, total)
+                        .filter(|(start, end)| !self.row_guest_blocks(kind, index, *start, *end))
                 }
                 TrackKind::Mask => {
                     let lane_segments: Vec<_> = timeline
@@ -10870,6 +10895,7 @@ impl EditorWindow {
                         .cloned()
                         .collect();
                     edits::place_segment_at_time(&lane_segments, time, length, total)
+                        .filter(|(start, end)| !self.row_guest_blocks(kind, index, *start, *end))
                 }
                 TrackKind::Shape => {
                     let lane_segments: Vec<_> = timeline
@@ -10879,6 +10905,7 @@ impl EditorWindow {
                         .cloned()
                         .collect();
                     edits::place_segment_at_time(&lane_segments, time, length, total)
+                        .filter(|(start, end)| !self.row_guest_blocks(kind, index, *start, *end))
                 }
                 _ => None,
             };
@@ -11226,7 +11253,9 @@ impl EditorWindow {
             .filter(|segment| segment.track == lane)
             .cloned()
             .collect();
-        if edits::place_segment_at_time(&segments, time, length, total).is_none() {
+        if edits::place_segment_at_time(&segments, time, length, total)
+            .is_none_or(|(start, end)| self.row_guest_blocks(TrackKind::Image, lane, start, end))
+        {
             lane = self
                 .tracks
                 .image
@@ -11500,13 +11529,7 @@ impl EditorWindow {
         let viewport_width: f32 = window.viewport_size().width.into();
         let secs_per_pixel = self.secs_per_pixel(viewport_width);
         let x = self.content_x(f32::from(event.position.x));
-        let hit = edits::hit_test(
-            &timeline::drawn_segments(kind, self.timeline.segments(kind), secs_per_pixel),
-            lane,
-            x,
-            self.view.transform.position,
-            secs_per_pixel,
-        );
+        let (TrackRow { kind, .. }, hit) = self.row_hit(TrackRow { kind, lane }, x, secs_per_pixel);
         cx.stop_propagation();
         self.range.menu = None;
         let (Hit::Body { index } | Hit::Handle { index, .. }) = hit else {
@@ -13836,7 +13859,7 @@ impl EditorWindow {
     fn render_player_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let player_width = self.player_width(f32::from(window.viewport_size().width));
-        let narrow = player_width < 820.;
+        let narrow = player_width < 880.;
         let labelled_preview = player_width >= 1000.;
         div()
             .id("editor-preview-toolbar")
@@ -13850,7 +13873,7 @@ impl EditorWindow {
             .px(px(12.))
             .flex_none()
             .overflow_x_scroll()
-            .child(self.render_player_actions(narrow, cx))
+            .child(self.render_player_actions(narrow, labelled_preview, cx))
             .child(
                 div()
                     .flex()
@@ -13858,6 +13881,8 @@ impl EditorWindow {
                     .items_center()
                     .flex_none()
                     .gap(px(8.))
+                    .child(self.render_canvas_zoom(cx))
+                    .child(self.header_divider())
                     .child(self.render_preview_enhance(labelled_preview, cx))
                     .child(self.header_divider())
                     // The quality picker and its name, one group with one
@@ -13891,7 +13916,12 @@ impl EditorWindow {
     }
 
     /// The toolbar's left cluster.
-    fn render_player_actions(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_player_actions(
+        &self,
+        narrow: bool,
+        labelled: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = self.theme;
         div()
             .flex()
@@ -13903,7 +13933,7 @@ impl EditorWindow {
                 ui::EditorButton::plain(&theme, "aspect-ratio")
                     .text(&theme)
                     .left_icon("icons/layout.svg")
-                    .when(!narrow, |button| {
+                    .when(labelled, |button| {
                         button.label(Self::aspect_ratio_label(
                             self.preparing_seed
                                 .as_ref()
@@ -13929,7 +13959,7 @@ impl EditorWindow {
                 ui::EditorButton::plain(&theme, "crop")
                     .text(&theme)
                     .left_icon("icons/crop.svg")
-                    .when(!narrow, |button| button.label(tr::editor::window::crop()))
+                    .when(labelled, |button| button.label(tr::editor::window::crop()))
                     .tooltip(&theme, tr::editor::window::crop_tooltip())
                     .disabled(!self.project_ready())
                     .pressed(self.crop.is_some())
@@ -13937,10 +13967,10 @@ impl EditorWindow {
                         this.open_crop(window, cx);
                     })),
             )
-            .child(self.render_frame_button(narrow, cx))
+            .child(self.render_frame_button(!labelled, cx))
             .child(self.render_text_tool_buttons(narrow, cx))
             .child(self.render_shape_tool_button(narrow, cx))
-            .child(self.render_frame_image_button(narrow, cx))
+            .child(self.render_frame_image_button(!labelled, cx))
     }
 
     /// The preview-resolution control: a segmented `Full | Half | Quarter`.
@@ -14084,6 +14114,23 @@ impl EditorWindow {
                     this.open_frame_image_menu_at(event.position, window, cx);
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.begin_canvas_pan(event.position, cx);
+                }),
+            )
+            .when(self.project_ready() && !audio_card, |stage| {
+                stage
+                    .on_scroll_wheel(cx.listener(
+                        |this, event: &gpui::ScrollWheelEvent, window, cx| {
+                            this.canvas_wheel(event, window, cx);
+                        },
+                    ))
+                    .on_pinch(cx.listener(|this, event: &gpui::PinchEvent, window, cx| {
+                        this.zoom_canvas_by(1. + event.delta, event.position, window, cx);
+                    }))
+            })
             .child(body)
             // `CanvasElementsOverlay` + `SnapGuidesOverlay`
             // (`Player.tsx:636-643`), both mounted inside the letterbox
@@ -14097,6 +14144,7 @@ impl EditorWindow {
             } else {
                 None
             })
+            .children(self.canvas_hand_layer(cx))
     }
 
     /// `EditorErrorScreen` -- what a bundle that will not open shows instead of
@@ -14329,7 +14377,7 @@ impl EditorWindow {
                                     self.view.transform.slider_fraction(total),
                                     self.zoom_slider_track.clone(),
                                 )
-                                .row_width(px(110.))
+                                .row_width(px(if player_width < 900. { 72. } else { 110. }))
                                 .row_height(px(20.))
                                 .editor(&theme, px(12.), false)
                                 .on_drag_start(cx.listener(
@@ -14422,8 +14470,51 @@ impl EditorWindow {
                     .items_center()
                     .child(self.render_tool_switch(compact, cx))
                     .child(div().w(px(2.)))
-                    .child(self.render_marker_list_button(compact, cx)),
+                    .child(self.render_marker_list_button(compact, cx))
+                    .child(self.render_properties_button(compact, window, cx)),
             )
+    }
+
+    /// Folds the properties panel away to give the preview its width, and
+    /// brings it back.
+    fn render_properties_button(
+        &self,
+        compact: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        let overlay = overlay_side_panel(window.viewport_size().width.into());
+        let shown = if overlay {
+            self.panel_overlay_open
+        } else {
+            !self.panel_hidden()
+        };
+        ui::EditorButton::plain(&theme, "toggle-properties")
+            .text(&theme)
+            .left_icon("icons/gear.svg")
+            .when(!compact, |button| {
+                button.label(tr::editor::window::properties::label())
+            })
+            .tooltip(
+                &theme,
+                if shown {
+                    tr::editor::window::properties::hide()
+                } else {
+                    tr::editor::window::properties::show()
+                },
+            )
+            .disabled(!self.project_ready())
+            .pressed(shown)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if overlay {
+                    this.panel_overlay_open = !shown;
+                } else {
+                    this.set_panel_hidden(shown, cx);
+                }
+                this.focus_root(window, cx);
+                cx.notify();
+            }))
     }
 
     fn render_preview_speed(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -15014,7 +15105,7 @@ impl EditorWindow {
                 lane,
             })
             .filter(|row| !model.rows.contains(row));
-        for row in model.rows.iter().chain(pending_row.iter()) {
+        for (row_index, row) in model.rows.iter().chain(pending_row.iter()).enumerate() {
             let kind = row.kind;
             let lane = row.lane;
             let track_row = *row;
@@ -15103,8 +15194,11 @@ impl EditorWindow {
                     .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                         this.set_hovered_track(hovered.then_some(kind), window, cx);
                         if !*hovered
-                            && this.hovered_segment.map(|(kind, lane, _)| (kind, lane))
-                                == Some((kind, lane))
+                            && this.hovered_segment.is_some_and(|(kind, lane, _)| {
+                                this.timeline
+                                    .row_tracks(track_row)
+                                    .any(|track| track == TrackRow { kind, lane })
+                            })
                         {
                             this.hovered_segment = None;
                             this.split_preview = None;
@@ -15159,6 +15253,8 @@ impl EditorWindow {
                         ui,
                     ))
                     .when(reorder_source, |this| this.opacity(0.45))
+                    .children(self.render_row_drop(row_index, viewport_width))
+                    .children(self.render_row_visibility(*row, cx))
                     .children(insertion_before.map(|before| {
                         div()
                             .absolute()
@@ -15493,7 +15589,7 @@ impl EditorWindow {
                                                 | TrackKind::Audio
                                                 | TrackKind::Style
                                                 | TrackKind::Image => {
-                                                    this.delete_track_lane(kind, lane, window, cx);
+                                                    this.delete_track_row(track_row, window, cx);
                                                 }
                                                 TrackKind::Zoom
                                                 | TrackKind::ThreeD
@@ -15587,11 +15683,7 @@ impl EditorWindow {
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(Hsla::from(theme.editor.text_2))
-                            .child(format!(
-                                "{} {}",
-                                reorder.source.kind.label(),
-                                reorder.source.lane + 1
-                            )),
+                            .child(model.row_name(reorder.source)),
                     )
             }))
     }
@@ -15693,7 +15785,7 @@ fn timeline_rows_key(view: TimelineView, merged: bool) -> TimelineRowsKey {
             view.hovered_track,
             Some(TrackKind::Zoom | TrackKind::ThreeD)
         )
-        .then_some(view.preview_time)
+        .then_some(view.pointer_time)
         .flatten(),
         merged,
     }
@@ -16226,6 +16318,7 @@ impl Render for EditorWindow {
                 )
                 .cursor(gpui::CursorStyle::ResizeLeftRight)
             }))
+            .children(self.canvas_pan_layer(cx))
             .children(self.zoom_slider_drag.then(|| {
                 ui::Slider::drag_layer(
                     "timeline-zoom-drag",
@@ -17333,7 +17426,6 @@ mod tests {
                 selects_on_click: true,
                 shift: false,
                 multi: false,
-                press_time: start,
                 paused: true,
             });
         }
@@ -21237,11 +21329,11 @@ mod tests {
         for track in [TrackKind::Zoom, TrackKind::ThreeD] {
             let mut view = TimelineView {
                 hovered_track: Some(track),
-                preview_time: Some(2.0),
+                pointer_time: Some(2.0),
                 ..TimelineView::default()
             };
             let built = timeline_rows_key(view, false);
-            view.preview_time = Some(2.5);
+            view.pointer_time = Some(2.5);
             assert_ne!(timeline_rows_key(view, false), built, "{track:?}");
         }
     }

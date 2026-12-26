@@ -642,7 +642,7 @@ pub fn convert_kind(segment: &mut ShapeSegment, kind: ShapeKind, aspect: f64, ba
 }
 
 use crate::editor_canvas::CanvasSelection;
-use crate::editor_edits::{self as edits, Selection, free_lane};
+use crate::editor_edits::{self as edits, Selection};
 use crate::editor_timeline::TrackKind;
 use crate::editor_window::EditorWindow;
 use crate::i18n::tr;
@@ -1022,6 +1022,12 @@ impl EditorWindow {
             self.shape_output_aspect(),
         );
         segment.track = lane;
+        if let Some(color) = self
+            .marker_color
+            .filter(|_| kind == ShapeKind::Highlight && self.shape_tool == Some(kind))
+        {
+            segment.fill_color = color.to_string();
+        }
         if kind == ShapeKind::Badge {
             segment.number = cap_project::next_badge_number(self.shape_segments());
         }
@@ -1047,6 +1053,7 @@ impl EditorWindow {
                 .cloned()
                 .collect();
             if let Some((start, end)) = edits::place_segment_at_time(&on_lane, time, length, total)
+                && !self.row_guest_blocks(TrackKind::Shape, lane, start, end)
             {
                 return Some((lane, start, end));
             }
@@ -1156,6 +1163,7 @@ impl EditorWindow {
             }
         }
         self.shape_tool = kind;
+        self.marker_color = None;
         self.shape_hover = None;
         cx.notify();
     }
@@ -1523,6 +1531,7 @@ impl EditorWindow {
         {
             return;
         }
+        self.set_panel_hidden(false, cx);
         self.reveal_style_panel(window, cx);
         let key = FieldKey::ShapeText(index);
         self.ensure_field(key, window, cx);
@@ -1588,7 +1597,9 @@ impl EditorWindow {
             };
             let mut copy = source.clone();
             copy.translate(offset.0, offset.1);
-            copy.track = free_lane(&placed, copy.start, copy.end);
+            copy.track = edits::free_lane_beside(&placed, copy.start, copy.end, |lane| {
+                self.row_guest_blocks(TrackKind::Shape, lane, copy.start, copy.end)
+            });
             placed.push(copy.clone());
             copies.push(copy);
         }
@@ -1635,7 +1646,9 @@ impl EditorWindow {
         }
         let mut placed: Vec<ShapeSegment> = self.shape_segments().to_vec();
         for copy in &mut copies {
-            copy.track = free_lane(&placed, copy.start, copy.end);
+            copy.track = edits::free_lane_beside(&placed, copy.start, copy.end, |lane| {
+                self.row_guest_blocks(TrackKind::Shape, lane, copy.start, copy.end)
+            });
             placed.push(copy.clone());
         }
         let first = copies.first().map(|copy| {
@@ -3120,10 +3133,10 @@ mod tests {
     #[test]
     fn free_lanes_skip_overlaps_and_open_a_new_lane_when_full() {
         let shapes = [timed(0., 5., 0), timed(2., 4., 1)];
-        assert_eq!(free_lane(&shapes, 5., 7.), 0);
-        assert_eq!(free_lane(&shapes, 4., 6.), 1);
-        assert_eq!(free_lane(&shapes, 3., 4.5), 2);
-        assert_eq!(free_lane::<ShapeSegment>(&[], 0., 1.), 0);
+        assert_eq!(edits::free_lane(&shapes, 5., 7.), 0);
+        assert_eq!(edits::free_lane(&shapes, 4., 6.), 1);
+        assert_eq!(edits::free_lane(&shapes, 3., 4.5), 2);
+        assert_eq!(edits::free_lane::<ShapeSegment>(&[], 0., 1.), 0);
     }
 
     #[test]

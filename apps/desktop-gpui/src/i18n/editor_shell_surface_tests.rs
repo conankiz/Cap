@@ -22,6 +22,7 @@ pub(super) fn is_editor_shell_surface_key(key: &str) -> bool {
 }
 
 const FORMATTED: &[&str] = &[
+    "editor.timeline.track.numbered",
     "editor.window.frame_image.capture_name",
     "editor.window.frame_image.failed",
     "editor.window.frame_image.words_copied",
@@ -168,6 +169,15 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
             "Hide sensitive information",
         ),
         (tr::editor::quick_tools::highlight(), "Highlight an area"),
+        (
+            tr::editor::quick_tools::highlight_green(),
+            "Green highlight",
+        ),
+        (tr::editor::quick_tools::highlight_pink(), "Pink highlight"),
+        (
+            tr::editor::quick_tools::highlight_yellow(),
+            "Yellow highlight",
+        ),
         (tr::editor::quick_tools::add_text(), "Add text"),
         (
             tr::editor::quick_tools::place_zoom(),
@@ -1075,6 +1085,15 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         (tr::editor::timeline::paused(), "Paused"),
         (tr::editor::timeline::tracks_taller(), "Taller tracks"),
         (tr::editor::timeline::tracks_shorter(), "Shorter tracks"),
+        (tr::editor::timeline::track::hide(), "Hide track"),
+        (tr::editor::timeline::track::show(), "Show track"),
+        (tr::editor::window::canvas::center(), "Center canvas"),
+        (tr::editor::window::canvas::fit(), "Fit"),
+        (tr::editor::window::canvas::hand(), "Move the view"),
+        (tr::editor::window::canvas::zoom(), "Canvas zoom"),
+        (tr::editor::window::properties::hide(), "Hide properties"),
+        (tr::editor::window::properties::label(), "Properties"),
+        (tr::editor::window::properties::show(), "Show properties"),
         (
             tr::editor::timeline::picker::audio(),
             "Add background music or import your own audio.",
@@ -1184,11 +1203,10 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
             tr::editor::timeline::segment::cursor_hidden(),
             "Cursor hidden",
         ),
-        (tr::editor::timeline::segment::highlight(), "Highlight"),
+        (tr::editor::timeline::segment::highlight(), "Spotlight"),
         (tr::editor::timeline::segment::label(), "Label"),
         (tr::editor::timeline::segment::manual_zoom(), "Manual Zoom"),
         (tr::editor::timeline::segment::muted(), "Muted"),
-        (tr::editor::timeline::segment::sensitive(), "Sensitive"),
         (tr::editor::timeline::track::audio(), "Audio"),
         (tr::editor::timeline::track::captions(), "Captions"),
         (tr::editor::timeline::track::clip(), "Clip"),

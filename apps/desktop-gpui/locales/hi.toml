@@ -2396,7 +2396,7 @@ title = "कीबोर्ड {number}"
 [editor.panel.mask]
 blur = "ब्लर"
 effect = "इफ़ेक्ट"
-highlight = "हाइलाइट"
+highlight = "स्पॉटलाइट"
 outside_darkness = "बाहरी अंधेरा"
 pixel_size = "पिक्सल आकार"
 pixelate = "पिक्सलेट"
@@ -3447,15 +3447,17 @@ canvas = "कैनवस"
 caption = "कैप्शन"
 clip = "क्लिप"
 cursor_hidden = "कर्सर छिपा है"
-highlight = "हाइलाइट"
+highlight = "स्पॉटलाइट"
 label = "लेबल"
 manual_zoom = "मैनुअल ज़ूम"
 muted = "म्यूट"
 numbered_clip = "क्लिप {number}"
-sensitive = "संवेदनशील"
 voice_eq = "वॉइस EQ"
 
 [editor.timeline.track]
+hide = "ट्रैक छिपाएँ"
+numbered = "ट्रैक {number}"
+show = "ट्रैक दिखाएँ"
 audio = "ऑडियो"
 captions = "कैप्शन"
 clip = "क्लिप"
@@ -3544,6 +3546,17 @@ no_room_for_key = "यहाँ एक और की प्रेस के ल�
 redo = "फिर करें"
 save_failed = "{path} सेव नहीं हो सका। एडिटर खुला रखें और फिर से कोशिश करें: {error}"
 undo = "पहले जैसा करें"
+
+[editor.window.canvas]
+center = "कैनवास बीच में लाएँ"
+fit = "फ़िट"
+hand = "व्यू खिसकाएँ"
+zoom = "कैनवास ज़ूम"
+
+[editor.window.properties]
+hide = "गुण छिपाएँ"
+label = "गुण"
+show = "गुण दिखाएँ"
 
 [editor.window.add_track]
 button = "ट्रैक जोड़ें"
@@ -5933,6 +5946,9 @@ hint = "वीडियो खत्म होने के बाद भी र
 zoom = "किसी बिंदु पर ज़ूम करें"
 sensitive = "संवेदनशील जानकारी छिपाएँ"
 highlight = "किसी हिस्से को हाइलाइट करें"
+highlight_green = "हरा हाइलाइट"
+highlight_pink = "गुलाबी हाइलाइट"
+highlight_yellow = "पीला हाइलाइट"
 add_text = "टेक्स्ट जोड़ें"
 place_zoom = "जहाँ ज़ूम करना है वहाँ क्लिक करें"
 move_zoom = "इस ज़ूम का केंद्र बदलने के लिए क्लिक करें"

@@ -1,8 +1,41 @@
 use super::*;
 use crate::editor_canvas::{NormRect, norm_rect};
-use crate::editor_panels::FieldKey;
-use cap_project::{MaskKind, ShapeKind, ZoomMode, ZoomSegment};
+use crate::editor_panels::{FieldKey, MaskEffect, encode_mask_effect, mask_effect_amount};
+use cap_project::{MaskKind, SHAPE_HIGHLIGHT_FILL, ShapeKind, ZoomMode, ZoomSegment};
 use gpui::{AnyElement, CursorStyle};
+
+const HIGHLIGHT_GREEN: &str = "#3DDC84";
+const HIGHLIGHT_PINK: &str = "#FF6EB4";
+
+/// What the toolbar's Blur menu can put on the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BlurChoice {
+    Hide(MaskEffect),
+    Spotlight,
+    Marker(&'static str),
+}
+
+impl BlurChoice {
+    pub(super) const ALL: [Self; 7] = [
+        Self::Hide(MaskEffect::Blur),
+        Self::Hide(MaskEffect::Pixelate),
+        Self::Hide(MaskEffect::Solid),
+        Self::Spotlight,
+        Self::Marker(HIGHLIGHT_GREEN),
+        Self::Marker(HIGHLIGHT_PINK),
+        Self::Marker(SHAPE_HIGHLIGHT_FILL),
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Hide(effect) => effect.label(),
+            Self::Spotlight => tr::editor::timeline::segment::highlight(),
+            Self::Marker(HIGHLIGHT_GREEN) => tr::editor::quick_tools::highlight_green(),
+            Self::Marker(HIGHLIGHT_PINK) => tr::editor::quick_tools::highlight_pink(),
+            Self::Marker(_) => tr::editor::quick_tools::highlight_yellow(),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tool {
@@ -12,6 +45,7 @@ pub(super) enum Tool {
     Text,
     Arrow,
     Callout,
+    Marker,
     Voiceover,
 }
 
@@ -20,6 +54,7 @@ impl Tool {
         match self {
             Self::Arrow => Some(ShapeKind::Arrow),
             Self::Callout => Some(ShapeKind::Callout),
+            Self::Marker => Some(ShapeKind::Highlight),
             _ => None,
         }
     }
@@ -32,6 +67,7 @@ impl Tool {
             Self::Text => tr::editor::quick_tools::add_text(),
             Self::Arrow => tr::editor::shape::kinds::arrow(),
             Self::Callout => tr::editor::shape::kinds::callout(),
+            Self::Marker => tr::editor::shape::kinds::highlight(),
             Self::Voiceover => tr::editor::voiceover::title(),
         }
     }
@@ -39,11 +75,12 @@ impl Tool {
     fn icon(self) -> &'static str {
         match self {
             Self::Zoom => "icons/zoom-in.svg",
-            Self::Sensitive => "icons/eye-off.svg",
+            Self::Sensitive => "icons/droplet.svg",
             Self::Highlight => "icons/focus.svg",
             Self::Text => "icons/type.svg",
             Self::Arrow => "icons/arrow-up-right.svg",
             Self::Callout => "icons/message-bubble.svg",
+            Self::Marker => "icons/highlighter.svg",
             Self::Voiceover => "icons/microphone.svg",
         }
     }
@@ -124,10 +161,74 @@ impl EditorWindow {
 
     fn tool_active(&self, tool: Tool) -> bool {
         match tool {
-            Tool::Arrow | Tool::Callout => self.shape_tool == tool.shape(),
+            Tool::Arrow | Tool::Callout | Tool::Marker => self.shape_tool == tool.shape(),
             Tool::Voiceover => self.voiceover_open(),
             _ => self.quick_tool == Some(tool),
         }
+    }
+
+    fn blur_choice(&self) -> Option<BlurChoice> {
+        match self.quick_tool {
+            Some(Tool::Sensitive) => Some(BlurChoice::Hide(self.hide_effect)),
+            Some(Tool::Highlight) => Some(BlurChoice::Spotlight),
+            _ if self.shape_tool == Some(ShapeKind::Highlight) => {
+                self.marker_color.map(BlurChoice::Marker)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn blur_menu_items(&self) -> Vec<ui::MenuItem> {
+        let current = self.blur_choice();
+        BlurChoice::ALL
+            .iter()
+            .map(|choice| ui::MenuItem::new(choice.label(), current == Some(*choice)))
+            .collect()
+    }
+
+    pub(super) fn choose_blur(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(choice) = BlurChoice::ALL.get(index).copied() else {
+            return;
+        };
+        self.cancel_quick_tool(cx);
+        self.arm_shape_tool(None, cx);
+        match choice {
+            BlurChoice::Hide(effect) => {
+                self.hide_effect = effect;
+                self.choose_tool(Tool::Sensitive, window, cx);
+            }
+            BlurChoice::Spotlight => self.choose_tool(Tool::Highlight, window, cx),
+            BlurChoice::Marker(color) => {
+                self.choose_tool(Tool::Marker, window, cx);
+                self.marker_color = Some(color);
+            }
+        }
+    }
+
+    fn render_blur_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        ui::EditorButton::plain(&theme, "blur-tool")
+            .text(&theme)
+            .left_icon(Tool::Sensitive.icon())
+            .label(MaskEffect::Blur.label())
+            .right_icon("icons/chevron-down.svg")
+            .tooltip(&theme, Tool::Sensitive.label())
+            .disabled(!self.project_ready() || !self.visual_ready())
+            .pressed(
+                self.blur_choice().is_some()
+                    || self
+                        .toolbar_menu
+                        .as_ref()
+                        .is_some_and(|menu| menu.kind == ToolbarMenu::Blur),
+            )
+            .on_open(cx.listener(|this, bounds: &Bounds<Pixels>, window, cx| {
+                this.open_toolbar_menu(ToolbarMenu::Blur, *bounds, window, cx);
+            }))
     }
 
     fn choose_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
@@ -257,14 +358,19 @@ impl EditorWindow {
         let (kind, lane) = if tool == Tool::Text {
             (
                 TrackKind::Text,
-                edits::free_lane(&timeline.text_segments, start, end),
+                edits::free_lane_beside(&timeline.text_segments, start, end, |lane| {
+                    self.row_guest_blocks(TrackKind::Text, lane, start, end)
+                }),
             )
         } else {
             (
                 TrackKind::Mask,
-                edits::free_lane(&timeline.mask_segments, start, end),
+                edits::free_lane_beside(&timeline.mask_segments, start, end, |lane| {
+                    self.row_guest_blocks(TrackKind::Mask, lane, start, end)
+                }),
             )
         };
+        let hide_effect = self.hide_effect;
         let mut index = 0;
         let mut reveal = start;
         self.cancel_quick_tool(cx);
@@ -284,6 +390,8 @@ impl EditorWindow {
                     mask.center = center;
                     mask.size = size;
                     if tool == Tool::Sensitive {
+                        mask.pixelation =
+                            encode_mask_effect(hide_effect, mask_effect_amount(&mask));
                         mask.opacity = 1.;
                         mask.fade_duration = 0.;
                     } else {
@@ -334,7 +442,7 @@ impl EditorWindow {
     ) -> impl IntoElement {
         let theme = self.theme;
         let ready = self.project_ready() && self.visual_ready();
-        div().flex().flex_none().gap(px(2.)).children(
+        let tools = div().flex().flex_none().gap(px(2.)).children(
             [
                 (Tool::Text, "text-tool", tr::editor::shape::text_label()),
                 (Tool::Callout, "callout-tool", Tool::Callout.label()),
@@ -351,7 +459,8 @@ impl EditorWindow {
                         cx.listener(move |this, _, window, cx| this.choose_tool(tool, window, cx)),
                     )
             }),
-        )
+        );
+        tools.child(self.render_blur_button(cx))
     }
 
     pub(super) fn render_quick_tools(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -457,7 +566,7 @@ impl EditorWindow {
             Tool::Sensitive => tr::editor::quick_tools::draw_mask(),
             Tool::Highlight => tr::editor::quick_tools::draw_highlight(),
             Tool::Text => tr::editor::quick_tools::place_text(),
-            Tool::Arrow | Tool::Callout | Tool::Voiceover => tool.label(),
+            Tool::Arrow | Tool::Callout | Tool::Marker | Tool::Voiceover => tool.label(),
         };
         div()
             .h(px(PLAYER_TOOLBAR_HEIGHT))
@@ -537,7 +646,7 @@ impl EditorWindow {
                         .border_2()
                         .border_color(Hsla::from(self.theme.blue_9))
                         .bg(if tool == Tool::Sensitive {
-                            gpui::black().opacity(0.8)
+                            gpui::black().opacity(0.35)
                         } else {
                             gpui::white().opacity(0.22)
                         }),
@@ -631,6 +740,16 @@ mod tests {
                 h: 0.25
             }
         );
+    }
+
+    #[test]
+    fn hidden_areas_start_blurred_and_every_blur_menu_item_is_distinct() {
+        assert_eq!(BlurChoice::ALL[0], BlurChoice::Hide(MaskEffect::Blur));
+        let labels: std::collections::HashSet<_> = BlurChoice::ALL
+            .iter()
+            .map(|choice| choice.label())
+            .collect();
+        assert_eq!(labels.len(), BlurChoice::ALL.len());
     }
 
     #[test]

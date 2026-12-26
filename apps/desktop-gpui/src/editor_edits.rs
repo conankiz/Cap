@@ -27,8 +27,9 @@
 use cap_project::{
     AudioTrackSegment, Camera3DProperties, Camera3DSegment, CaptionTrackSegment,
     ClipSpeedAudioMode, CursorClickEvent, KeyboardTrackSegment, MaskKind, MaskSegment,
-    OverlayTrack, ProjectConfiguration, SceneMode, SceneSegment, ShapeSegment, TextSegment,
-    TimelineConfiguration, TimelineSegment, VoiceEq, XY, ZoomSegment, mask_effect_contract,
+    OverlayTrack, OverlayTrackKind, ProjectConfiguration, SceneMode, SceneSegment, ShapeSegment,
+    TextSegment, TimelineConfiguration, TimelineSegment, VoiceEq, XY, ZoomSegment,
+    mask_effect_contract,
 };
 
 use cap_project::auto_zoom::auto_zoom_segments;
@@ -1332,6 +1333,17 @@ pub fn delete_track_lane_and_order(
         .timeline
         .as_mut()
         .is_some_and(|timeline| delete_track_lane(timeline, kind, lane));
+    if let Some(deleted) = kind.overlay_track(lane) {
+        for row in &mut project.overlay_rows {
+            row.retain(|track| *track != deleted);
+            for track in row {
+                if track.kind == deleted.kind && track.track > deleted.track {
+                    track.track -= 1;
+                }
+            }
+        }
+        project.overlay_rows.retain(|row| row.len() > 1);
+    }
     let order_changed = next_order.is_some_and(|order| {
         if project.overlay_order() == order.as_slice() {
             false
@@ -1343,24 +1355,245 @@ pub fn delete_track_lane_and_order(
     timeline_changed || order_changed
 }
 
-pub fn reorder_overlay_track(
+/// Moves the tracks of one timeline row, keeping their own order, so
+/// `target_index` other tracks stay above them.
+pub fn reorder_overlay_row(
     project: &mut ProjectConfiguration,
     available: &[OverlayTrack],
-    from: OverlayTrack,
+    moved: &[OverlayTrack],
     target_index: usize,
 ) -> bool {
-    let mut order = project.resolved_overlay_order(available);
-    let Some(from_index) = order.iter().position(|track| *track == from) else {
-        return false;
-    };
-    let moved = order.remove(from_index);
+    let current = project.resolved_overlay_order(available);
+    let (row, mut order): (Vec<_>, Vec<_>) =
+        current.iter().partition(|track| moved.contains(track));
     let target_index = target_index.min(order.len());
-    order.insert(target_index, moved);
-    if order == project.resolved_overlay_order(available) {
+    order.splice(target_index..target_index, row);
+    if order == current {
         return false;
     }
     project.set_overlay_order(order);
     true
+}
+
+/// Where a segment dragged off its own row lands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RowTarget {
+    /// The row that draws this track.
+    Existing(OverlayTrack),
+    /// A row of its own, with this many tracks above it.
+    New(usize),
+}
+
+/// Moves one overlay segment onto another timeline row and returns its new
+/// index. A track holds one kind, so a row that has none of this kind yet
+/// gains a track for it, stacked right under the row's own tracks. A track
+/// left empty goes away.
+pub fn move_segment_to_row(
+    project: &mut ProjectConfiguration,
+    available: &[OverlayTrack],
+    kind: TrackKind,
+    index: usize,
+    target: RowTarget,
+    (start, end): (f64, f64),
+) -> Option<usize> {
+    let timeline = project.timeline.as_ref()?;
+    let source = overlay_segment_lane(timeline, kind, index)?;
+    let source_track = kind.overlay_track(source)?;
+    let mut order = project.resolved_overlay_order(available);
+    let next_lane = order
+        .iter()
+        .filter(|track| track.kind == source_track.kind)
+        .map(|track| track.track + 1)
+        .max()
+        .unwrap_or(0);
+    let lane = match target {
+        RowTarget::Existing(track) => {
+            let row = project.overlay_row(track);
+            match row.iter().find(|track| track.kind == source_track.kind) {
+                Some(track) => track.track,
+                None => {
+                    let added = kind.overlay_track(next_lane)?;
+                    let below = order.iter().rposition(|track| row.contains(track))? + 1;
+                    order.insert(below, added);
+                    project.overlay_rows.retain(|row| !row.contains(&track));
+                    project
+                        .overlay_rows
+                        .push(row.into_iter().chain([added]).collect());
+                    next_lane
+                }
+            }
+        }
+        RowTarget::New(above) => {
+            order.insert(above.min(order.len()), kind.overlay_track(next_lane)?);
+            next_lane
+        }
+    };
+    if order != project.resolved_overlay_order(available) {
+        project.set_overlay_order(order.clone());
+    }
+
+    let timeline = project.timeline.as_mut()?;
+    let index = match kind {
+        TrackKind::Text => place_on_lane(
+            &mut timeline.text_segments,
+            index,
+            (start, end),
+            |segment| segment.track = lane,
+        ),
+        TrackKind::Shape => place_on_lane(
+            &mut timeline.shape_segments,
+            index,
+            (start, end),
+            |segment| segment.track = lane,
+        ),
+        TrackKind::Image => place_on_lane(
+            &mut timeline.image_segments,
+            index,
+            (start, end),
+            |segment| segment.track = lane,
+        ),
+        TrackKind::Mask => place_on_lane(
+            &mut timeline.mask_segments,
+            index,
+            (start, end),
+            |segment| segment.track = lane,
+        ),
+        _ => return None,
+    };
+    if lane != source && !overlay_lane_used(timeline, kind, source) {
+        delete_track_lane_and_order(project, &order, kind, source);
+    }
+    Some(index)
+}
+
+fn place_on_lane<T: TrackSegmentOps>(
+    segments: &mut Vec<T>,
+    index: usize,
+    (start, end): (f64, f64),
+    set_lane: impl Fn(&mut T),
+) -> usize {
+    let mut segment = segments.remove(index);
+    segment.set_start(start);
+    segment.set_end(end);
+    set_lane(&mut segment);
+    let at = segments
+        .iter()
+        .position(|other| (other.lane(), other.start()) > (segment.lane(), segment.start()))
+        .unwrap_or(segments.len());
+    segments.insert(at, segment);
+    at
+}
+
+fn overlay_segment_lane(
+    timeline: &TimelineConfiguration,
+    kind: TrackKind,
+    index: usize,
+) -> Option<u32> {
+    match kind {
+        TrackKind::Text => timeline
+            .text_segments
+            .get(index)
+            .map(|segment| segment.track),
+        TrackKind::Shape => timeline
+            .shape_segments
+            .get(index)
+            .map(|segment| segment.track),
+        TrackKind::Image => timeline
+            .image_segments
+            .get(index)
+            .map(|segment| segment.track),
+        TrackKind::Mask => timeline
+            .mask_segments
+            .get(index)
+            .map(|segment| segment.track),
+        _ => None,
+    }
+}
+
+fn overlay_lane_used(timeline: &TimelineConfiguration, kind: TrackKind, lane: u32) -> bool {
+    match kind {
+        TrackKind::Text => timeline
+            .text_segments
+            .iter()
+            .any(|segment| segment.track == lane),
+        TrackKind::Shape => timeline
+            .shape_segments
+            .iter()
+            .any(|segment| segment.track == lane),
+        TrackKind::Image => timeline
+            .image_segments
+            .iter()
+            .any(|segment| segment.track == lane),
+        TrackKind::Mask => timeline
+            .mask_segments
+            .iter()
+            .any(|segment| segment.track == lane),
+        _ => false,
+    }
+}
+
+/// Whether anything on an overlay lane is shown, or `None` when it is empty.
+pub fn overlay_lane_enabled(timeline: &TimelineConfiguration, track: OverlayTrack) -> Option<bool> {
+    macro_rules! any_enabled {
+        ($segments:expr) => {
+            $segments
+                .iter()
+                .filter(|segment| segment.track == track.track)
+                .map(|segment| segment.enabled)
+                .reduce(|any, enabled| any || enabled)
+        };
+    }
+    match track.kind {
+        OverlayTrackKind::Text => any_enabled!(timeline.text_segments),
+        OverlayTrackKind::Shape => any_enabled!(timeline.shape_segments),
+        OverlayTrackKind::Image => any_enabled!(timeline.image_segments),
+        OverlayTrackKind::Mask => any_enabled!(timeline.mask_segments),
+    }
+}
+
+/// Shows or hides every segment on an overlay lane.
+pub fn set_overlay_lane_enabled(
+    timeline: &mut TimelineConfiguration,
+    track: OverlayTrack,
+    enabled: bool,
+) -> bool {
+    macro_rules! apply {
+        ($segments:expr) => {
+            $segments
+                .iter_mut()
+                .filter(|segment| segment.track == track.track && segment.enabled != enabled)
+                .map(|segment| segment.enabled = enabled)
+                .count()
+                > 0
+        };
+    }
+    match track.kind {
+        OverlayTrackKind::Text => apply!(timeline.text_segments),
+        OverlayTrackKind::Shape => apply!(timeline.shape_segments),
+        OverlayTrackKind::Image => apply!(timeline.image_segments),
+        OverlayTrackKind::Mask => apply!(timeline.mask_segments),
+    }
+}
+
+/// The start nearest `start` where `length` seconds fit between `taken`
+/// spans.
+pub fn nearest_free_start(taken: &[(f64, f64)], start: f64, length: f64) -> f64 {
+    let fits = |at: f64| {
+        at >= 0.
+            && !taken
+                .iter()
+                .any(|(from, to)| *from < at + length - 1e-6 && at + 1e-6 < *to)
+    };
+    let start = start.max(0.);
+    if fits(start) {
+        return start;
+    }
+    taken
+        .iter()
+        .flat_map(|(from, to)| [from - length, *to])
+        .filter(|at| fits(*at))
+        .min_by(|a, b| (a - start).abs().total_cmp(&(b - start).abs()))
+        .unwrap_or(start)
 }
 
 pub fn reorder_track_lane(
@@ -2189,12 +2422,23 @@ pub fn insert_zoom_segment(
 pub const MIN_AUDIO_SEGMENT_DURATION: f64 = 0.5;
 
 pub fn free_lane<T: TrackSegmentOps>(segments: &[T], start: f64, end: f64) -> u32 {
+    free_lane_beside(segments, start, end, |_| false)
+}
+
+/// [`free_lane`], also passing over lanes `taken` rules out.
+pub fn free_lane_beside<T: TrackSegmentOps>(
+    segments: &[T],
+    start: f64,
+    end: f64,
+    taken: impl Fn(u32) -> bool,
+) -> u32 {
     let used = used_lane_count(segments);
     (0..used)
         .find(|lane| {
-            !segments.iter().any(|segment| {
-                segment.lane() == *lane && segment.start() < end && start < segment.end()
-            })
+            !taken(*lane)
+                && !segments.iter().any(|segment| {
+                    segment.lane() == *lane && segment.start() < end && start < segment.end()
+                })
         })
         .unwrap_or(used)
 }
@@ -4127,13 +4371,19 @@ mod tests {
                 start: 0.,
                 end: 5.,
                 lane: 0,
-                detail: SegmentDetail::Mask { label: "Sensitive" },
+                detail: SegmentDetail::Mask {
+                    label: "Blur",
+                    icon: "icons/droplet.svg",
+                },
             },
             Segment {
                 start: 0.,
                 end: 5.,
                 lane: 1,
-                detail: SegmentDetail::Mask { label: "Highlight" },
+                detail: SegmentDetail::Mask {
+                    label: "Highlight",
+                    icon: "icons/focus.svg",
+                },
             },
         ];
         assert_eq!(hit_test(&masks, 1, 100., 0., 0.01), Hit::Body { index: 1 });
@@ -6742,7 +6992,7 @@ mod style_image_tests {
             track: 1,
         };
         let available = [text, top_shape, shape];
-        assert!(reorder_overlay_track(&mut project, &available, shape, 0));
+        assert!(reorder_overlay_row(&mut project, &available, &[shape], 0));
         assert_eq!(project.overlay_order(), [shape, text, top_shape]);
         assert_eq!(project.overlay_order, [text]);
         assert!(delete_track_lane_and_order(
@@ -6757,6 +7007,103 @@ mod style_image_tests {
         };
         assert_eq!(project.overlay_order(), [text, renumbered]);
         assert_eq!(project.overlay_order, [text]);
+    }
+
+    fn empty_timeline() -> TimelineConfiguration {
+        serde_json::from_value(serde_json::json!({ "segments": [], "zoomSegments": [] })).unwrap()
+    }
+
+    fn overlay(kind: OverlayTrackKind, track: u32) -> OverlayTrack {
+        OverlayTrack { kind, track }
+    }
+
+    #[test]
+    fn a_segment_dropped_on_another_kind_shares_its_row() {
+        let mut project = ProjectConfiguration {
+            timeline: Some(TimelineConfiguration {
+                text_segments: vec![default_text_segment(0., 2., 0)],
+                shape_segments: vec![ShapeSegment {
+                    end: 2.,
+                    ..Default::default()
+                }],
+                ..empty_timeline()
+            }),
+            ..Default::default()
+        };
+        let text = overlay(OverlayTrackKind::Text, 0);
+        let shape = overlay(OverlayTrackKind::Shape, 0);
+        let moved = move_segment_to_row(
+            &mut project,
+            &[text, shape],
+            TrackKind::Shape,
+            0,
+            RowTarget::Existing(text),
+            (3., 5.),
+        );
+        assert_eq!(moved, Some(0));
+        let timeline = project.timeline.as_ref().unwrap();
+        assert_eq!(timeline.shape_segments[0].track, 0);
+        assert_eq!(timeline.shape_segments[0].start, 3.);
+        assert_eq!(project.overlay_row(text), [text, shape]);
+        assert_eq!(project.overlay_tracks(), [text, shape]);
+
+        let apart = move_segment_to_row(
+            &mut project,
+            &[text, shape],
+            TrackKind::Shape,
+            0,
+            RowTarget::New(0),
+            (0., 2.),
+        );
+        assert_eq!(apart, Some(0));
+        assert!(project.overlay_rows.is_empty());
+        assert_eq!(project.overlay_tracks(), [shape, text]);
+    }
+
+    #[test]
+    fn a_row_keeps_one_track_per_kind_and_an_emptied_track_goes() {
+        let shape_at = |start: f64, track: u32| ShapeSegment {
+            start,
+            end: start + 1.,
+            track,
+            ..Default::default()
+        };
+        let mut project = ProjectConfiguration {
+            timeline: Some(TimelineConfiguration {
+                shape_segments: vec![shape_at(0., 0), shape_at(0., 1), shape_at(0., 2)],
+                ..empty_timeline()
+            }),
+            ..Default::default()
+        };
+        let lanes = [2, 1, 0].map(|track| overlay(OverlayTrackKind::Shape, track));
+        let moved = move_segment_to_row(
+            &mut project,
+            &lanes,
+            TrackKind::Shape,
+            0,
+            RowTarget::Existing(lanes[0]),
+            (4., 5.),
+        );
+        let timeline = project.timeline.as_ref().unwrap();
+        assert_eq!(moved, Some(2));
+        assert_eq!(
+            timeline
+                .shape_segments
+                .iter()
+                .map(|segment| (segment.track, segment.start))
+                .collect::<Vec<_>>(),
+            [(0, 0.), (1, 0.), (1, 4.)]
+        );
+        assert!(project.overlay_rows.is_empty());
+    }
+
+    #[test]
+    fn a_drop_slides_to_the_nearest_gap_that_holds_it() {
+        let taken = [(1., 3.), (4., 6.)];
+        assert_eq!(nearest_free_start(&taken, 6.5, 2.), 6.5);
+        assert_eq!(nearest_free_start(&taken, 2.8, 1.), 3.);
+        assert_eq!(nearest_free_start(&taken, 3.4, 2.), 6.);
+        assert_eq!(nearest_free_start(&taken, -1., 1.), 0.);
     }
 
     #[test]
@@ -6777,7 +7124,7 @@ mod style_image_tests {
         let available = [text, image, mask];
         project.timeline.as_mut().unwrap().image_segments[0].track = 2;
 
-        assert!(reorder_overlay_track(&mut project, &available, image, 0));
+        assert!(reorder_overlay_row(&mut project, &available, &[image], 0));
         assert_eq!(project.overlay_order, [image, text, mask]);
         assert!(delete_track_lane_and_order(
             &mut project,

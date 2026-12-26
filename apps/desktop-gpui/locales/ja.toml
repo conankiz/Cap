@@ -2396,7 +2396,7 @@ title = "キーボード{number}"
 [editor.panel.mask]
 blur = "ぼかし"
 effect = "エフェクト"
-highlight = "強調"
+highlight = "スポットライト"
 outside_darkness = "外側の暗さ"
 pixel_size = "ピクセルサイズ"
 pixelate = "モザイク"
@@ -3447,15 +3447,17 @@ canvas = "キャンバス"
 caption = "字幕"
 clip = "クリップ"
 cursor_hidden = "カーソル非表示"
-highlight = "強調"
+highlight = "スポットライト"
 label = "ラベル"
 manual_zoom = "手動ズーム"
 muted = "ミュート"
 numbered_clip = "クリップ{number}"
-sensitive = "機密"
 voice_eq = "ボイスEQ"
 
 [editor.timeline.track]
+hide = "トラックを隠す"
+numbered = "トラック {number}"
+show = "トラックを表示"
 audio = "音声"
 captions = "字幕"
 clip = "クリップ"
@@ -3544,6 +3546,17 @@ no_room_for_key = "ここには別のキー入力を置く場所がありませ�
 redo = "やり直す"
 save_failed = "{path}を保存できませんでした。エディタを開いたまま、もう一度お試しください：{error}"
 undo = "取り消す"
+
+[editor.window.canvas]
+center = "キャンバスを中央に"
+fit = "全体"
+hand = "表示を移動"
+zoom = "キャンバスのズーム"
+
+[editor.window.properties]
+hide = "プロパティを隠す"
+label = "プロパティ"
+show = "プロパティを表示"
 
 [editor.window.add_track]
 button = "トラック追加"
@@ -5933,6 +5946,9 @@ hint = "動画が終わっても録音は続きます。スペースで停止、
 zoom = "指定した位置にズーム"
 sensitive = "機密情報を隠す"
 highlight = "範囲を強調"
+highlight_green = "緑のハイライト"
+highlight_pink = "ピンクのハイライト"
+highlight_yellow = "黄色のハイライト"
 add_text = "テキストを追加"
 place_zoom = "拡大したい位置をクリックしてください"
 move_zoom = "クリックしてこのズームの中心を移動します"

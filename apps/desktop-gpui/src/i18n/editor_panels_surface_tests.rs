@@ -266,7 +266,7 @@ fn editor_panels_match_the_literals_they_replaced() {
         (tr::editor::panel::audio::fade_in(), "Fade in"),
         (tr::editor::panel::audio::fade_out(), "Fade out"),
         (tr::editor::panel::mask::sensitive(), "Sensitive"),
-        (tr::editor::panel::mask::highlight(), "Highlight"),
+        (tr::editor::panel::mask::highlight(), "Spotlight"),
         (tr::editor::panel::mask::effect(), "Effect"),
         (tr::editor::panel::mask::blur(), "Blur"),
         (tr::editor::panel::mask::pixelate(), "Pixelate"),

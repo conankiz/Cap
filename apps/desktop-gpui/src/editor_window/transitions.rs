@@ -271,7 +271,6 @@ impl EditorWindow {
             selects_on_click: false,
             shift: false,
             multi: false,
-            press_time: self.playhead,
             paused: false,
         });
         cx.notify();

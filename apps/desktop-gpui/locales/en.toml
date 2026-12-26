@@ -2398,7 +2398,7 @@ title = "Keyboard {number}"
 [editor.panel.mask]
 blur = "Blur"
 effect = "Effect"
-highlight = "Highlight"
+highlight = "Spotlight"
 outside_darkness = "Outside darkness"
 pixel_size = "Pixel size"
 pixelate = "Pixelate"
@@ -3449,15 +3449,17 @@ canvas = "Canvas"
 caption = { text = "Caption", context = "Caption segment with no text yet." }
 clip = "Clip"
 cursor_hidden = "Cursor hidden"
-highlight = { text = "Highlight", context = "Mask type that dims everything but the area." }
+highlight = { text = "Spotlight", context = "Mask type that dims everything but the area." }
 label = { text = "Label", context = "Text segment with no text yet." }
 manual_zoom = "Manual Zoom"
 muted = "Muted"
 numbered_clip = { text = "Clip {number}", context = "{number} is the recording clip number, starting at 1." }
-sensitive = { text = "Sensitive", context = "Mask type that blurs a private area." }
 voice_eq = "Voice EQ"
 
 [editor.timeline.track]
+hide = "Hide track"
+numbered = { text = "Track {number}", context = "Name of a timeline row. {number} counts up from the video at the bottom." }
+show = "Show track"
 audio = "Audio"
 captions = "Captions"
 clip = { text = "Clip", context = "Track picker name for the video track." }
@@ -3546,6 +3548,17 @@ no_room_for_key = "No room for another key press here"
 redo = "Redo"
 save_failed = { text = "Could not save {path}. Keep the editor open and try again: {error}", context = "{path} is the recording's folder; {error} is a technical message that stays in English." }
 undo = "Undo"
+
+[editor.window.canvas]
+center = "Center canvas"
+fit = "Fit"
+hand = "Move the view"
+zoom = "Canvas zoom"
+
+[editor.window.properties]
+hide = "Hide properties"
+label = "Properties"
+show = "Show properties"
 
 [editor.window.add_track]
 button = "Add track"
@@ -5935,6 +5948,9 @@ hint = "Keep recording past the video. Press Space to stop or Esc to discard."
 zoom = "Zoom to a point"
 sensitive = "Hide sensitive information"
 highlight = "Highlight an area"
+highlight_green = "Green highlight"
+highlight_pink = "Pink highlight"
+highlight_yellow = "Yellow highlight"
 add_text = "Add text"
 place_zoom = "Click where you want to zoom in"
 move_zoom = "Click to move this zoom’s focus"

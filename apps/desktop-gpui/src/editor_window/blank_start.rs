@@ -396,6 +396,10 @@ impl EditorWindow {
         }
     }
 
+    pub(crate) fn panel_prompting(&self) -> bool {
+        self.key_prompt.is_some() || self.audio_picker.is_some()
+    }
+
     /// The side panel and its grip. The slate hides them, since nothing on
     /// it has a picture to act on yet, unless a flow started from the
     /// timeline's Add track lives there (Add Keystrokes, the music library);
@@ -406,7 +410,7 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let panel_flow = self.key_prompt.is_some() || self.audio_picker.is_some();
+        let panel_flow = self.panel_prompting();
         let hidden = self.blank_start_shown() && self.project_ready() && !panel_flow;
         if self.blank_panel.hidden && !hidden && !cx.reduce_motion() {
             self.blank_panel.reveals += 1;
@@ -431,6 +435,9 @@ impl EditorWindow {
                     .child(self.render_side_panel(viewport_width, window))
                     .into_any_element(),
             ];
+        }
+        if self.panel_hidden() {
+            return Vec::new();
         }
         let grip = self.render_panel_grip(cx).into_any_element();
         let panel = self.render_side_panel(viewport_width, window);

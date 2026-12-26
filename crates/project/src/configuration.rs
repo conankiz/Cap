@@ -3843,6 +3843,10 @@ pub struct ProjectConfiguration {
     /// `overlay_order`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overlay_order_with_shapes: Vec<OverlayTrack>,
+    /// Overlay tracks of different kinds the timeline draws on one row. Only
+    /// the editor reads it: the video stacks tracks by `overlay_order`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlay_rows: Vec<Vec<OverlayTrack>>,
     pub captions: Option<CaptionsData>,
     pub keyboard: Option<KeyboardData>,
     pub clips: Vec<ClipConfiguration>,
@@ -3967,6 +3971,7 @@ impl Default for ProjectConfiguration {
             timeline: Default::default(),
             overlay_order: Vec::new(),
             overlay_order_with_shapes: Vec::new(),
+            overlay_rows: Vec::new(),
             captions: Default::default(),
             keyboard: Default::default(),
             clips: Default::default(),
@@ -4113,6 +4118,7 @@ impl ProjectConfiguration {
         preset.screen_motion_version = self.screen_motion_version;
         preset.overlay_order = self.overlay_order.clone();
         preset.overlay_order_with_shapes = self.overlay_order_with_shapes.clone();
+        preset.overlay_rows = self.overlay_rows.clone();
         preset.clips = self.clips.clone();
         preset.markers = self.markers.clone();
         preset.camera_picture = self.camera_picture.clone();
@@ -4126,6 +4132,16 @@ impl ProjectConfiguration {
         } else {
             &self.overlay_order_with_shapes
         }
+    }
+
+    /// Every overlay track drawn on the same timeline row as `track`, itself
+    /// included.
+    pub fn overlay_row(&self, track: OverlayTrack) -> Vec<OverlayTrack> {
+        self.overlay_rows
+            .iter()
+            .find(|row| row.contains(&track))
+            .cloned()
+            .unwrap_or_else(|| vec![track])
     }
 
     pub fn has_overlay_order(&self) -> bool {
