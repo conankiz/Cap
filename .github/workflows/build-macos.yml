@@ -6,8 +6,8 @@ on:
       targets:
         description: Which Macs to build for
         type: choice
-        options: [both, apple-silicon, intel]
-        default: both
+        options: [apple-silicon, intel, both]
+        default: apple-silicon
       apple_runner:
         description: Runner for the Apple silicon build
         type: choice
