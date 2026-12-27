@@ -101,3 +101,14 @@ jobs:
           if ($process.WaitForExit(20000)) { throw "Cap closed by itself with $($process.ExitCode)." }
           Write-Host "Cap is still running after 20 seconds."
           Stop-Process -Id $process.Id
+
+      - name: Take and edit a screenshot
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $app = @("$env:LOCALAPPDATA\Cap\Cap.exe", "$env:ProgramFiles\Cap\Cap.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $app) { throw "Cap.exe was not installed." }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -I -u -X utf8 scripts/verify/windows-screenshot-editor.py $app target/ffmpeg/bin/ffmpeg.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

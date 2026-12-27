@@ -11,3 +11,4 @@ exports look the same on every platform.
 | `Selawik-Regular.ttf` | Selawik 1.01 | SIL OFL 1.1 (`Selawik-OFL.txt`) | Unmodified. |
 | `Ubuntu-Medium.ttf` | Ubuntu Medium | Ubuntu Font Licence 1.0 (`Ubuntu-UFL.txt`) | Unmodified. |
 | `IBMPlexSans-Medium.ttf` | IBM Plex Sans Medium | SIL OFL 1.1 (`IBMPlexSans-OFL.txt`) | Unmodified. |
+| `CapRounded-Regular.ttf` | Nunito, weight 800, renamed "Cap Rounded" | SIL OFL 1.1 (`Nunito-OFL.txt`) | A static instance of the variable font, for the rounded text style on systems without Arial Rounded. Nunito has no Reserved Font Name. |

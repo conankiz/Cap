@@ -6,13 +6,19 @@
 /// The typefaces the keycaps and captions are set in, embedded so every
 /// platform draws them alike. See `assets/fonts/overlay/README.md` for their
 /// licences.
-pub const OVERLAY_FONTS: [&[u8]; 5] = [
+pub const OVERLAY_FONTS: [&[u8]; 6] = [
     include_bytes!("../../assets/fonts/overlay/Inter-Medium-Keycaps.ttf"),
     include_bytes!("../../assets/fonts/overlay/Selawik-Regular.ttf"),
     include_bytes!("../../assets/fonts/overlay/Ubuntu-Medium.ttf"),
     include_bytes!("../../assets/fonts/overlay/IBMPlexSans-Medium.ttf"),
     include_bytes!("../../assets/fonts/overlay/Inter-SemiBold-Captions.ttf"),
+    ROUNDED_TEXT_FONT_DATA,
 ];
+
+/// The rounded text face for systems that do not come with Arial Rounded.
+pub const ROUNDED_TEXT_FONT: &str = "Cap Rounded";
+pub const ROUNDED_TEXT_FONT_DATA: &[u8] =
+    include_bytes!("../../assets/fonts/overlay/CapRounded-Regular.ttf");
 
 /// The caption and label face that ships with the renderer, as the font
 /// setting names it.

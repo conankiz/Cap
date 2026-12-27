@@ -1,0 +1,43 @@
+name: Test Windows screenshots
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The Build Windows run whose installer to test
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    name: Windows screenshots
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cap-Windows-x64
+          path: installer
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Take and edit a screenshot
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $installer = @(Get-ChildItem installer -Filter *.exe)
+          if ($installer.Count -ne 1) { throw "Expected one installer, found $($installer.Count)." }
+          $setup = Start-Process $installer[0].FullName -ArgumentList "/S" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "The installer exited with $($setup.ExitCode)." }
+          $app = @("$env:LOCALAPPDATA\Cap\Cap.exe", "$env:ProgramFiles\Cap\Cap.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $app) { throw "Cap.exe was not installed." }
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress | Out-Null }
+          $ffmpeg = (Get-Command ffmpeg).Source
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -I -u -X utf8 scripts/verify/windows-screenshot-editor.py $app $ffmpeg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

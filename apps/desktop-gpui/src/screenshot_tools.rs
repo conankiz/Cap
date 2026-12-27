@@ -2163,7 +2163,10 @@ pub const MONO_FONT: &str = "Consolas";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const MONO_FONT: &str = "DejaVu Sans Mono";
 
+#[cfg(target_os = "macos")]
 pub const ROUNDED_FONT: &str = "Arial Rounded MT Bold";
+#[cfg(not(target_os = "macos"))]
+pub const ROUNDED_FONT: &str = cap_rendering::keycaps::ROUNDED_TEXT_FONT;
 
 pub fn text_style_of(annotation: &Annotation) -> Option<TextStyle> {
     annotation.style.as_ref().and_then(|style| style.text_style)

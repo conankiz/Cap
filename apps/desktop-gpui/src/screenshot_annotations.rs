@@ -699,7 +699,12 @@ const MASK_FALLBACK_LEVEL: f64 = 16.;
 const LAYER_ROW_HEIGHT: f32 = 36.;
 /// The font the renderer resolves `sans-serif` to (`layers/mod.rs:42`), so the
 /// preview and the export agree on what a text annotation looks like.
+#[cfg(not(target_os = "windows"))]
 pub(crate) const TEXT_FONT: &str = "Helvetica";
+/// Windows has no Helvetica, and the canvas and the export would each pick a
+/// different stand-in for it.
+#[cfg(target_os = "windows")]
+pub(crate) const TEXT_FONT: &str = "Arial";
 
 /// A `getBoundingClientRect` stand-in: an element's window-space rect, written
 /// at prepaint. The same shape `screenshot_editor`'s anchors use.

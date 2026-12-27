@@ -385,6 +385,9 @@ impl Assets {
             FONTS
                 .iter()
                 .map(|(_, bytes)| Cow::Borrowed(*bytes))
+                .chain([Cow::Borrowed(
+                    cap_rendering::keycaps::ROUNDED_TEXT_FONT_DATA,
+                )])
                 .collect(),
         )
     }
