@@ -39,16 +39,19 @@ pub(crate) struct SegmentProbe {
 
 pub(crate) struct Request {
     probes: Vec<SegmentProbe>,
+    /// Segments no clip uses that the project still keeps in its media.
+    kept: Vec<usize>,
 }
 
 impl Request {
-    /// In-memory check run as the editor closes: `None` unless some recording
-    /// segment other than a blank project's canvas is referenced by no clip on
-    /// the timeline.
+    /// In-memory check run as the editor closes: `None` unless some of the
+    /// recording segments in `deleted`, other than a blank project's canvas,
+    /// is referenced by no clip on the timeline.
     pub(crate) fn new(
         config: &ProjectConfiguration,
         recordings: &ProjectRecordingsMeta,
         blank: bool,
+        deleted: &[usize],
     ) -> Option<Self> {
         let timeline = config.timeline.as_ref()?;
         let count = recordings.segments.len();
@@ -62,10 +65,13 @@ impl Request {
                 *used = true;
             }
         }
-        if used.iter().all(|used| *used) {
+        if !deleted.iter().any(|index| used.get(*index) == Some(&false)) {
             return None;
         }
         Some(Self {
+            kept: (0..count)
+                .filter(|index| !deleted.contains(index))
+                .collect(),
             probes: recordings
                 .segments
                 .iter()
@@ -84,7 +90,10 @@ impl Request {
 
     #[cfg(test)]
     pub(crate) fn from_probes(probes: Vec<SegmentProbe>) -> Self {
-        Self { probes }
+        Self {
+            probes,
+            kept: Vec::new(),
+        }
     }
 }
 
@@ -420,7 +429,8 @@ impl Snapshot {
     }
 }
 
-pub(crate) fn plan(snapshot: &Snapshot, probes: &[SegmentProbe]) -> Result<Plan, Skip> {
+pub(crate) fn plan(snapshot: &Snapshot, request: &Request) -> Result<Plan, Skip> {
+    let probes = request.probes.as_slice();
     let meta = &snapshot.meta;
     let mut config = std::borrow::Cow::Borrowed(&snapshot.config);
     let RecordingMetaInner::Studio(studio) = &meta.inner else {
@@ -477,6 +487,11 @@ pub(crate) fn plan(snapshot: &Snapshot, probes: &[SegmentProbe]) -> Result<Plan,
         *used
             .get_mut(clip.recording_clip as usize)
             .ok_or(Skip::ClipOutOfRange)? = true;
+    }
+    for index in &request.kept {
+        if let Some(used) = used.get_mut(*index) {
+            *used = true;
+        }
     }
     if used.iter().all(|used| *used) {
         return Err(Skip::NothingUnused);
@@ -1426,7 +1441,7 @@ pub(crate) fn wait_until_free(project: &Path, request: &Request) -> bool {
     let Ok(snapshot) = Snapshot::read(project) else {
         return true;
     };
-    let Ok(plan) = plan(&snapshot, &request.probes) else {
+    let Ok(plan) = plan(&snapshot, request) else {
         return true;
     };
     wait_for_media(project, &plan.folders, MEDIA_RELEASE_WAIT, &folder_in_use).unwrap_or(true)
@@ -1454,7 +1469,7 @@ pub(crate) fn run_waiting(
     };
     roll_back(project).map_err(|error| error.to_string())?;
     let snapshot = Snapshot::read(project)?;
-    let plan = match plan(&snapshot, &request.probes) {
+    let plan = match plan(&snapshot, request) {
         Ok(plan) => plan,
         Err(skip) => return Ok(Outcome::Skipped(skip)),
     };

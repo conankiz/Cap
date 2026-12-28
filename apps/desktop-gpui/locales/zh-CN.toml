@@ -2642,6 +2642,22 @@ select_first = "请先在时间线上选择文字、标注、形状、模糊、�
 tab = "素材库"
 title = "我的素材库"
 
+[editor.media]
+add = "添加到时间线"
+bin = "媒体库"
+delete = "从项目中删除"
+delete_confirm = "要从此项目中删除“{name}”吗？关闭编辑器后，其文件会移到废纸篓。"
+failed = "无法保存项目的媒体列表"
+last_clip = "时间线至少需要一个片段，请先添加另一个。"
+newest_first = "最新在前"
+off_timeline = "不在时间线上"
+oldest_first = "最早在前"
+on_timeline = "在时间线上"
+order = "更改顺序"
+rename = "重命名"
+tab = "媒体"
+take_off = "从时间线移除并保留在这里"
+
 [editor.side_panel]
 style = "样式"
 
@@ -2847,7 +2863,6 @@ record_new = "录制新片段"
 removed_media = "{name}（已删除的片段）"
 save_before_recording_failed = "录制前无法保存当前项目：{error}"
 split = "拆分 {number}"
-title = "片段"
 
 [editor.clips.error]
 audio_only_mix = "无法将视频添加到纯音频项目中"
@@ -3828,6 +3843,7 @@ delete_range = "删除范围"
 delete_selected = "删除所选"
 mark_in = "标记入点"
 mark_out = "标记出点"
+partly_split = "部分所选项目未被拆分：播放头离它们的一端太近。"
 playhead_hint = "将播放头移到片段内"
 refused_everything = "这样会剪掉整个视频。"
 refused_hold = "该范围的一部分被全屏文字卡占用。"

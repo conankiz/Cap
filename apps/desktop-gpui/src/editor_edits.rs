@@ -117,6 +117,31 @@ pub fn click_selection(
     Some(Selection::single(track, index))
 }
 
+/// [`click_selection`] across tracks: a press with a modifier on a track that
+/// holds nothing yet adds that segment to `held` rather than replacing it.
+pub fn click_selections(
+    held: &[Selection],
+    track: TrackKind,
+    index: usize,
+    shift: bool,
+    multi: bool,
+) -> Vec<Selection> {
+    if !shift && !multi {
+        return vec![Selection::single(track, index)];
+    }
+    let mut next = held.to_vec();
+    match next.iter().position(|selection| selection.track == track) {
+        Some(at) => match click_selection(Some(&next[at]), track, index, shift, multi) {
+            Some(selection) => next[at] = selection,
+            None => {
+                next.remove(at);
+            }
+        },
+        None => next.push(Selection::single(track, index)),
+    }
+    next
+}
+
 /// `Cmd/Ctrl+A` (`TL/index.tsx:1019-1045`): expand the current selection to
 /// every segment on the same track. Does nothing without a selection, and
 /// nothing when that track has no segments.
@@ -507,12 +532,14 @@ pub fn min_segment_duration(kind: TrackKind, secs_per_pixel: f64) -> f64 {
 }
 
 /// The split floor for a non-clip track: `if (time < N || remaining < N)
-/// return;` in each `split*Segment` action (`ED/context.ts:601-1072`).
+/// return;` in each `split*Segment` action (`ED/context.ts:601-1072`), lower
+/// for what plays without easing in and out, so one cut across several tracks
+/// reaches all of them.
 pub fn min_split_duration(kind: TrackKind) -> f64 {
     match kind {
-        TrackKind::Audio | TrackKind::Caption | TrackKind::Shape => 0.5,
         TrackKind::Keyboard => 0.3,
-        _ => 1.,
+        TrackKind::Zoom | TrackKind::Scene | TrackKind::ThreeD | TrackKind::Clip => 1.,
+        _ => 0.5,
     }
 }
 
@@ -7523,6 +7550,34 @@ mod add_caption_tests {
                 ("Hello".to_string(), 1.0, 2.0),
                 ("old".to_string(), 7.0, 8.0),
             ]
+        );
+    }
+
+    #[test]
+    fn a_modified_click_on_another_track_adds_to_the_selection() {
+        let zoom = click_selections(&[], TrackKind::Zoom, 0, false, false);
+        assert_eq!(zoom, [Selection::single(TrackKind::Zoom, 0)]);
+        for (shift, multi) in [(true, false), (false, true)] {
+            assert_eq!(
+                click_selections(&zoom, TrackKind::Clip, 2, shift, multi),
+                [
+                    Selection::single(TrackKind::Zoom, 0),
+                    Selection::single(TrackKind::Clip, 2)
+                ]
+            );
+        }
+        let both = click_selections(&zoom, TrackKind::Clip, 2, false, true);
+        assert_eq!(
+            click_selections(&both, TrackKind::Clip, 0, true, false)[1].indices,
+            [0, 1, 2]
+        );
+        assert_eq!(
+            click_selections(&both, TrackKind::Zoom, 0, false, true),
+            [Selection::single(TrackKind::Clip, 2)]
+        );
+        assert_eq!(
+            click_selections(&both, TrackKind::Text, 1, false, false),
+            [Selection::single(TrackKind::Text, 1)]
         );
     }
 }

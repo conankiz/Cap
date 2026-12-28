@@ -20,7 +20,7 @@ const MENU_COUNT: usize = 6;
 const TITLE_PADDING: f32 = 8.;
 /// What the rest of the header needs beside the titles: the project name, its
 /// two buttons, the action cluster and the caption controls.
-const HEADER_RESERVED_WIDTH: f32 = 720.;
+const HEADER_RESERVED_WIDTH: f32 = 800.;
 const ROW_HEIGHT: f32 = 26.;
 
 type TriggerBounds = Rc<Cell<Option<Bounds<Pixels>>>>;

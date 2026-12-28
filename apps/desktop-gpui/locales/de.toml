@@ -2642,6 +2642,22 @@ select_first = "Wähle zuerst Text, Callout, Form, Unschärfe, Bild oder Ton auf
 tab = "Bibliothek"
 title = "Meine Bibliothek"
 
+[editor.media]
+add = "Zur Timeline hinzufügen"
+bin = "Medien"
+delete = "Aus dem Projekt löschen"
+delete_confirm = "„{name}“ aus diesem Projekt löschen? Die Dateien kommen in den Papierkorb, wenn du den Editor schließt."
+failed = "Die Medienliste des Projekts konnte nicht gespeichert werden"
+last_clip = "Die Timeline braucht mindestens einen Clip. Füge zuerst einen anderen hinzu."
+newest_first = "Neueste zuerst"
+off_timeline = "Nicht auf der Timeline"
+oldest_first = "Älteste zuerst"
+on_timeline = "Auf der Timeline"
+order = "Reihenfolge ändern"
+rename = "Umbenennen"
+tab = "Medien"
+take_off = "Von der Timeline entfernen und hier behalten"
+
 [editor.side_panel]
 style = "Stil"
 
@@ -2847,7 +2863,6 @@ record_new = "Neuen Clip aufnehmen"
 removed_media = "{name} (entfernte Clips)"
 save_before_recording_failed = "Das aktuelle Projekt konnte vor der Aufnahme nicht gespeichert werden: {error}"
 split = "Teil {number}"
-title = "Clips"
 
 [editor.clips.error]
 audio_only_mix = "Du kannst einem reinen Audioprojekt kein Video hinzufügen"
@@ -3828,6 +3843,7 @@ delete_range = "Bereich löschen"
 delete_selected = "Auswahl löschen"
 mark_in = "In-Punkt setzen"
 mark_out = "Out-Punkt setzen"
+partly_split = "Einige ausgewählte Elemente wurden nicht geteilt: Der Abspielkopf ist zu nah an einem ihrer Enden."
 playhead_hint = "Bewegen Sie den Abspielkopf in einen Clip"
 refused_everything = "Damit würde das ganze Video entfernt."
 refused_hold = "Eine Vollbild-Textkarte belegt einen Teil dieses Bereichs."

@@ -2642,6 +2642,22 @@ select_first = "先にタイムラインでテキスト、吹き出し、図形�
 tab = "ライブラリ"
 title = "マイライブラリ"
 
+[editor.media]
+add = "タイムラインに追加"
+bin = "メディア一覧"
+delete = "プロジェクトから削除"
+delete_confirm = "「{name}」をこのプロジェクトから削除しますか？エディタを閉じるとファイルはゴミ箱に移動します。"
+failed = "プロジェクトのメディア一覧を保存できませんでした"
+last_clip = "タイムラインには少なくとも1つのクリップが必要です。先に別のクリップを追加してください。"
+newest_first = "新しい順"
+off_timeline = "タイムラインにありません"
+oldest_first = "古い順"
+on_timeline = "タイムライン上"
+order = "並び順を変更"
+rename = "名前を変更"
+tab = "メディア"
+take_off = "タイムラインから外してここに残す"
+
 [editor.side_panel]
 style = "スタイル"
 
@@ -2847,7 +2863,6 @@ record_new = "新しいクリップを録画"
 removed_media = "{name}（削除したクリップ）"
 save_before_recording_failed = "録画前に現在のプロジェクトを保存できませんでした：{error}"
 split = "分割{number}"
-title = "クリップ"
 
 [editor.clips.error]
 audio_only_mix = "音声のみのプロジェクトには動画を追加できません"
@@ -3828,6 +3843,7 @@ delete_range = "範囲を削除"
 delete_selected = "選択項目を削除"
 mark_in = "イン点を設定"
 mark_out = "アウト点を設定"
+partly_split = "選択した項目の一部は分割されませんでした。再生ヘッドが項目の端に近すぎます。"
 playhead_hint = "再生ヘッドをクリップ内に移動してください"
 refused_everything = "動画全体がカットされてしまいます。"
 refused_hold = "その範囲の一部はフルスクリーンのテキストカードが使っています。"

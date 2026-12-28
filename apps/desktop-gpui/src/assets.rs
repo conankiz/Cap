@@ -445,6 +445,7 @@ mod tests {
         include_str!("editor_crop.rs"),
         // The clips sidebar's cards, import menu and record modal.
         include_str!("editor_clips.rs"),
+        include_str!("editor_window/media_panel.rs"),
         // The export page's destination cards and share-status glyphs.
         include_str!("editor_export.rs"),
         include_str!("editor_audio_only.rs"),

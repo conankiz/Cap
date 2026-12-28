@@ -363,8 +363,34 @@ impl EditorWindow {
         group
     }
 
+    /// Everything selected, whether on one track or several.
+    pub(super) fn held_selections(&self) -> &[Selection] {
+        if self.range.group.is_empty() {
+            self.selection.as_slice()
+        } else {
+            &self.range.group
+        }
+    }
+
+    pub(super) fn hold_selections(&mut self, mut held: Vec<Selection>, cx: &mut Context<Self>) {
+        if held.len() < 2 {
+            self.set_selection(held.pop(), cx);
+            return;
+        }
+        self.clear_marker_selection();
+        self.range.clear();
+        self.set_selection(None, cx);
+        self.range.group = held;
+        self.timeline_view.update(cx, |_, cx| cx.notify());
+        self.invalidate_playhead_layer(cx);
+        cx.notify();
+    }
+
     pub(super) fn delete_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let group = std::mem::take(&mut self.range.group);
+        let mut group = std::mem::take(&mut self.range.group);
+        // A deleted clip takes what sits over it along and moves the rest, so
+        // the other tracks' indices are only good before it goes.
+        group.sort_by_key(|selection| selection.track == TrackKind::Clip);
         let deleted = self.edit_timeline_project(
             |project| {
                 let mut any = false;
@@ -428,11 +454,7 @@ impl EditorWindow {
     /// their rows. Empty when there is nothing, and `None` when the split is
     /// the clip's.
     pub(super) fn held_split_targets(&self, time: f64) -> Option<Vec<Selection>> {
-        let held = if self.range.group.is_empty() {
-            self.selection.as_slice()
-        } else {
-            &self.range.group
-        };
+        let held = self.held_selections();
         if held
             .iter()
             .all(|selection| selection.track == TrackKind::Clip)
@@ -563,6 +585,14 @@ impl EditorWindow {
             cx.notify();
             return;
         };
+        let count = |held: &[Selection]| held.iter().map(|held| held.indices.len()).sum::<usize>();
+        if count(&tails) < count(&targets) {
+            self.show_notice(
+                tr::editor::window::timeline_menu::partly_split(),
+                window,
+                cx,
+            );
+        }
         if tails.len() == 1 {
             self.set_selection(tails.pop(), cx);
         } else {

@@ -2642,6 +2642,22 @@ select_first = "Sélectionnez d’abord un texte, une bulle, une forme, un flou,
 tab = "Bibliothèque"
 title = "Ma bibliothèque"
 
+[editor.media]
+add = "Ajouter à la timeline"
+bin = "Médias"
+delete = "Supprimer du projet"
+delete_confirm = "Supprimer « {name} » de ce projet ? Ses fichiers iront à la corbeille à la fermeture de l’éditeur."
+failed = "La liste des médias du projet n’a pas pu être enregistrée"
+last_clip = "La timeline a besoin d’au moins un clip. Ajoutez-en d’abord un autre."
+newest_first = "Plus récents"
+off_timeline = "Hors de la timeline"
+oldest_first = "Plus anciens"
+on_timeline = "Sur la timeline"
+order = "Changer l’ordre"
+rename = "Renommer"
+tab = "Médias"
+take_off = "Retirer de la timeline et garder ici"
+
 [editor.side_panel]
 style = "Style"
 
@@ -2847,7 +2863,6 @@ record_new = "Enregistrer un nouveau clip"
 removed_media = "{name} (clips supprimés)"
 save_before_recording_failed = "Impossible de sauvegarder le projet actuel avant l'enregistrement : {error}"
 split = "Partie {number}"
-title = "Clips"
 
 [editor.clips.error]
 audio_only_mix = "Vous ne pouvez pas ajouter de vidéo à un projet audio uniquement"
@@ -3828,6 +3843,7 @@ delete_range = "Supprimer la plage"
 delete_selected = "Supprimer la sélection"
 mark_in = "Marquer l’entrée"
 mark_out = "Marquer la sortie"
+partly_split = "Certains éléments sélectionnés n’ont pas été coupés : la tête de lecture est trop près d’une de leurs extrémités."
 playhead_hint = "Placez la tête de lecture dans un clip"
 refused_everything = "Cela couperait toute la vidéo."
 refused_hold = "Une carte de texte plein écran occupe une partie de cette plage."

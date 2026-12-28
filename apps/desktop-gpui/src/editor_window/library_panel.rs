@@ -56,12 +56,12 @@ struct LibraryDrag {
     name: SharedString,
 }
 
-struct LibraryDragPreview {
-    name: SharedString,
-    theme: crate::theme::Theme,
+pub(super) struct DragPreview {
+    pub(super) name: SharedString,
+    pub(super) theme: crate::theme::Theme,
 }
 
-impl Render for LibraryDragPreview {
+impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .px(px(10.))
@@ -986,7 +986,7 @@ impl EditorWindow {
                 },
                 move |drag, _, _, cx| {
                     let name = drag.name.clone();
-                    cx.new(|_| LibraryDragPreview { name, theme })
+                    cx.new(|_| DragPreview { name, theme })
                 },
             )
             .child(render_thumb(&theme, item))
@@ -1125,6 +1125,23 @@ impl EditorWindow {
                 this.drag_over_editor(event.event.position, window, cx);
             },
         ))
+        .on_drag_move::<super::media_panel::MediaDrag>(cx.listener(
+            |this, event: &gpui::DragMoveEvent<super::media_panel::MediaDrag>, window, cx| {
+                this.drag_over_editor(event.event.position, window, cx);
+            },
+        ))
+        .on_drop(
+            cx.listener(|this, drag: &super::media_panel::MediaDrag, window, cx| {
+                this.library.drop_x = None;
+                let position = window.mouse_position();
+                if this.over_timeline(position, window) {
+                    let at = this.drop_time(position, window);
+                    let near = this.near_cut(at, window);
+                    this.add_media(drag.index, Some(near), window, cx);
+                }
+                cx.notify();
+            }),
+        )
         .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
             this.library.drop_x = None;
             let at = this.drop_time(window.mouse_position(), window);

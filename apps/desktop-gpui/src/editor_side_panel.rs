@@ -58,7 +58,7 @@ impl PanelTab {
         match self {
             PanelTab::Style => tr::editor::side_panel::style(),
             PanelTab::Transcript => tr::editor::transcript::title(),
-            PanelTab::Clips => tr::editor::clips::title(),
+            PanelTab::Clips => tr::editor::media::tab(),
             PanelTab::Library => tr::editor::library::tab(),
         }
     }

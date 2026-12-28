@@ -11,7 +11,7 @@ on:
       apple_runner:
         description: Runner for the Apple silicon build
         type: choice
-        options: [macos-26, macos-15]
+        options: [macos-26, macos-15, macos-15-intel]
         default: macos-26
 
 permissions:
@@ -49,7 +49,7 @@ jobs:
       - uses: ./.github/actions/setup-rust-cache
         with:
           target: ${{ matrix.target }}
-          prefix-key: v1-rust-macos-package${{ matrix.runner == 'macos-15' && '-macos-15' || '' }}
+          prefix-key: v1-rust-macos-package${{ matrix.runner != 'macos-26' && format('-{0}', matrix.runner) || '' }}
           save-cache: true
           cache-on-failure: true
           workspaces: |

@@ -141,7 +141,7 @@ impl Fixture {
     }
 
     fn plan(&self) -> Result<Plan, Skip> {
-        plan(&self.snapshot(), &probes())
+        plan(&self.snapshot(), &Request::from_probes(probes()))
     }
 
     fn tree(&self) -> Vec<String> {
@@ -444,7 +444,7 @@ fn edit_time_captions_are_left_as_they_are() {
     config["captions"]["sourceTimed"] = json!(false);
     let fixture = Fixture::with(meta_json(3), config);
     let snapshot = fixture.snapshot();
-    let plan = plan(&snapshot, &probes()).unwrap();
+    let plan = plan(&snapshot, &Request::from_probes(probes())).unwrap();
     let before = &snapshot.config.captions.as_ref().unwrap().segments;
     let after = &plan.config.captions.as_ref().unwrap().segments;
     assert_eq!(before.len(), after.len());
@@ -491,7 +491,7 @@ fn recorded(durations: &[f64]) -> ProjectRecordingsMeta {
 fn the_close_check_skips_projects_with_every_segment_used() {
     let recordings = recorded(&DURATIONS);
     let mut config: ProjectConfiguration = serde_json::from_value(config_json()).unwrap();
-    assert!(Request::new(&config, &recordings, false).is_some());
+    assert!(Request::new(&config, &recordings, false, &[0, 1, 2]).is_some());
     config.timeline.as_mut().unwrap().segments[1].recording_clip = 1;
     config
         .timeline
@@ -499,8 +499,8 @@ fn the_close_check_skips_projects_with_every_segment_used() {
         .unwrap()
         .segments
         .push(serde_json::from_value(clip(2, 0.0, 1.0)).unwrap());
-    assert!(Request::new(&config, &recordings, false).is_none());
-    assert!(Request::new(&config, &recorded(&[10.0]), false).is_none());
+    assert!(Request::new(&config, &recordings, false, &[0, 1, 2]).is_none());
+    assert!(Request::new(&config, &recorded(&[10.0]), false, &[0, 1, 2]).is_none());
 }
 
 #[test]
@@ -510,10 +510,29 @@ fn the_close_check_skips_a_blank_project_with_only_its_canvas_unused() {
     };
     let one_clip = config(json!([clip(1, 0.0, 6.0)]));
     let pair = recorded(&[600.0, 6.0]);
-    assert!(Request::new(&one_clip, &pair, false).is_some());
-    assert!(Request::new(&one_clip, &pair, true).is_none());
+    assert!(Request::new(&one_clip, &pair, false, &[0]).is_some());
+    assert!(Request::new(&one_clip, &pair, true, &[0]).is_none());
     let last_clip = config(json!([clip(2, 0.0, 8.0)]));
-    assert!(Request::new(&last_clip, &recorded(&[600.0, 6.0, 8.0]), true).is_some());
+    assert!(Request::new(&last_clip, &recorded(&[600.0, 6.0, 8.0]), true, &[1]).is_some());
+}
+
+#[test]
+fn recordings_taken_off_the_timeline_stay_until_they_are_deleted() {
+    let recordings = recorded(&DURATIONS);
+    let config: ProjectConfiguration = serde_json::from_value(config_json()).unwrap();
+    assert!(Request::new(&config, &recordings, false, &[]).is_none());
+    assert!(Request::new(&config, &recordings, false, &[0]).is_none());
+    assert!(Request::new(&config, &recordings, false, &[1]).is_some());
+
+    let fixture = Fixture::new();
+    let kept = Request {
+        probes: probes(),
+        kept: vec![0, 1, 2],
+    };
+    assert_eq!(
+        plan(&fixture.snapshot(), &kept).unwrap_err(),
+        Skip::NothingUnused
+    );
 }
 
 fn skip_for(meta: Value, config: Value) -> Skip {
@@ -543,7 +562,7 @@ fn every_skip_condition_leaves_the_project_untouched() {
     )
     .unwrap();
     assert_eq!(
-        plan(&fixture.snapshot(), &probes()).unwrap_err(),
+        plan(&fixture.snapshot(), &Request::from_probes(probes())).unwrap_err(),
         Skip::NotStudio
     );
 
@@ -558,7 +577,7 @@ fn every_skip_condition_leaves_the_project_untouched() {
     )
     .unwrap();
     assert_eq!(
-        plan(&fixture.snapshot(), &probes()).unwrap_err(),
+        plan(&fixture.snapshot(), &Request::from_probes(probes())).unwrap_err(),
         Skip::SingleSegment
     );
 
@@ -597,7 +616,7 @@ fn every_skip_condition_leaves_the_project_untouched() {
     let fixture = Fixture::with(meta_json(3), config);
     std::fs::write(fixture.project().join("captions.json"), b"{}").unwrap();
     assert_eq!(
-        plan(&fixture.snapshot(), &probes()).unwrap_err(),
+        plan(&fixture.snapshot(), &Request::from_probes(probes())).unwrap_err(),
         Skip::LegacyCaptions
     );
 
@@ -609,7 +628,7 @@ fn every_skip_condition_leaves_the_project_untouched() {
     let mut short = probes();
     short.pop();
     assert_eq!(
-        plan(&fixture.snapshot(), &short).unwrap_err(),
+        plan(&fixture.snapshot(), &Request::from_probes(short)).unwrap_err(),
         Skip::ProbeMismatch
     );
 }
@@ -658,7 +677,7 @@ fn the_first_segment_stays_when_it_sets_the_canvas() {
     let mut different = probes();
     different[0].display = (2560, 1440);
     assert_eq!(
-        plan(&fixture.snapshot(), &different).unwrap_err(),
+        plan(&fixture.snapshot(), &Request::from_probes(different)).unwrap_err(),
         Skip::NothingRemovable
     );
 
@@ -716,7 +735,7 @@ fn a_blank_project_keeps_its_canvas_when_no_clip_uses_it() {
     let tree = fixture.tree();
 
     assert_eq!(
-        plan(&snapshot, &probes).map(|plan| plan.removed),
+        plan(&snapshot, &Request::from_probes(probes.clone())).map(|plan| plan.removed),
         Err(Skip::NothingUnused)
     );
     assert_eq!(
@@ -733,7 +752,11 @@ fn a_blank_project_loses_an_unused_recording_and_keeps_its_canvas_first() {
         blank_meta_json(3),
         clips_only_config(json!([clip(2, 0.0, 8.0)])),
     );
-    let plan = plan(&fixture.snapshot(), &silent_probes(&[600.0, 6.0, 8.0])).unwrap();
+    let plan = plan(
+        &fixture.snapshot(),
+        &Request::from_probes(silent_probes(&[600.0, 6.0, 8.0])),
+    )
+    .unwrap();
     assert_eq!(plan.removed, vec![1]);
     let Some(StudioRecordingMeta::MultipleSegments { inner }) = plan.meta.studio_meta() else {
         panic!("not multi-segment");

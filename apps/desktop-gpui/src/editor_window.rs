@@ -89,6 +89,7 @@ mod frame_image_menu;
 mod library_panel;
 mod loading;
 mod markers;
+mod media_panel;
 mod menu_bar;
 mod quick_tools;
 mod scenes;
@@ -2430,6 +2431,7 @@ pub struct EditorWindow {
     look_preview: Option<(usize, ProjectConfiguration)>,
     preset_dialog: Option<PresetDialog>,
     library: library_panel::LibraryState,
+    pub(crate) media: media_panel::MediaState,
     style_presets: style_preset_ui::StylePresetsState,
     caption_sync_signature: Option<u64>,
     pub(crate) export: Option<ExportUi>,
@@ -2471,6 +2473,7 @@ enum PresetDialog {
     Delete { index: usize },
     Style(style_preset_ui::StyleDialog),
     Library(library_panel::LibraryDialog),
+    Media(media_panel::MediaDialog),
 }
 
 /// The add-track tray, computed once when it opens. It slides out of the
@@ -3197,6 +3200,7 @@ impl EditorWindow {
             look_preview: None,
             preset_dialog: None,
             library: Default::default(),
+            media: Default::default(),
             style_presets: style_preset_ui::StylePresetsState::load(),
             caption_sync_signature: None,
             export: None,
@@ -4479,7 +4483,12 @@ impl EditorWindow {
             .meta()
             .studio_meta()
             .is_some_and(|studio| studio.is_blank());
-        crate::unused_media::Request::new(&self.project, &instance.recordings, blank)
+        crate::unused_media::Request::new(
+            &self.project,
+            &instance.recordings,
+            blank,
+            &self.deleted_media(),
+        )
     }
 
     pub fn timeline_transform(&self) -> Transform {
@@ -6423,7 +6432,15 @@ impl EditorWindow {
         }
     }
 
-    fn select_lane_header(&mut self, kind: TrackKind, lane: u32, cx: &mut Context<Self>) {
+    /// Selects the segment under the playhead on a track, or its first one.
+    /// With `add` it joins what is held on the other tracks.
+    fn select_lane_header(
+        &mut self,
+        kind: TrackKind,
+        lane: u32,
+        add: bool,
+        cx: &mut Context<Self>,
+    ) {
         let time = self.preview_or_playhead();
         let segments = self.timeline.segments(kind);
         let mut active = segments.iter().enumerate().filter(|(_, segment)| {
@@ -6446,6 +6463,14 @@ impl EditorWindow {
             .is_none()
             .then(|| index.and_then(|index| segments.get(index).map(|segment| segment.start)))
             .flatten();
+        if add {
+            if let Some(index) = index {
+                let held =
+                    edits::click_selections(self.held_selections(), kind, index, false, true);
+                self.hold_selections(held, cx);
+            }
+            return;
+        }
         self.set_selection(index.map(|index| Selection::single(kind, index)), cx);
         if let Some(time) = seek_time {
             self.seek_to_time(time, cx);
@@ -6955,7 +6980,13 @@ impl EditorWindow {
             return;
         };
         if !reorder.dragging {
-            self.select_lane_header(reorder.source.kind, reorder.source.lane, cx);
+            let add = window.modifiers();
+            self.select_lane_header(
+                reorder.source.kind,
+                reorder.source.lane,
+                add.shift || add.secondary(),
+                cx,
+            );
             return;
         }
         if !self.lane_reorder_position_valid(reorder.source, reorder.pointer_x, reorder.pointer_y) {
@@ -8793,14 +8824,14 @@ impl EditorWindow {
                 self.create_gap_segment(drag.track, base_start, base_end, window, cx);
             }
         } else if !drag.moved && drag.selects_on_click {
-            let selection = edits::click_selection(
-                self.selection.as_ref(),
+            let held = edits::click_selections(
+                self.held_selections(),
                 drag.track,
                 drag.index,
                 drag.shift,
                 drag.multi,
             );
-            self.set_selection(selection, cx);
+            self.hold_selections(held, cx);
         }
 
         if drag.moved && drag.track == TrackKind::Caption {
@@ -10748,6 +10779,11 @@ impl EditorWindow {
             }
             PresetDialog::Library(dialog) => {
                 if !self.commit_library_dialog(dialog, &name, window, cx) {
+                    return;
+                }
+            }
+            PresetDialog::Media(dialog) => {
+                if !self.commit_media_dialog(dialog, &name, window, cx) {
                     return;
                 }
             }
@@ -13232,13 +13268,16 @@ impl EditorWindow {
         let style_parts = match dialog {
             PresetDialog::Style(style) => Some(self.style_dialog_parts(style, cx)),
             PresetDialog::Library(library) => Some(self.library_dialog_parts(library)),
+            PresetDialog::Media(media) => Some(self.media_dialog_parts(media)),
             _ => None,
         };
         let (title, primary, danger) = match dialog {
-            PresetDialog::Style(_) | PresetDialog::Library(_) => style_parts
-                .as_ref()
-                .map(|(title, primary, danger, _)| (*title, *primary, *danger))
-                .unwrap_or_default(),
+            PresetDialog::Style(_) | PresetDialog::Library(_) | PresetDialog::Media(_) => {
+                style_parts
+                    .as_ref()
+                    .map(|(title, primary, danger, _)| (*title, *primary, *danger))
+                    .unwrap_or_default()
+            }
             PresetDialog::Create { .. } => (
                 tr::editor::window::presets::create_title(),
                 tr::editor::window::presets::create(),
@@ -13257,9 +13296,11 @@ impl EditorWindow {
         };
 
         let body: gpui::AnyElement = match dialog {
-            PresetDialog::Style(_) | PresetDialog::Library(_) => style_parts
-                .map(|(_, _, _, body)| body)
-                .unwrap_or_else(|| div().into_any_element()),
+            PresetDialog::Style(_) | PresetDialog::Library(_) | PresetDialog::Media(_) => {
+                style_parts
+                    .map(|(_, _, _, body)| body)
+                    .unwrap_or_else(|| div().into_any_element())
+            }
             PresetDialog::Delete { index } => div()
                 .text_size(px(14.))
                 .text_color(Hsla::from(theme.editor.text_2))
@@ -13662,6 +13703,9 @@ impl EditorWindow {
                     .child(self.history_button("editor-undo", "icons/undo.svg", true, cx))
                     .child(self.history_button("editor-redo", "icons/redo.svg", false, cx))
                     .child(self.header_divider())
+                    .when(!self.blank_start_shown(), |group| {
+                        group.child(self.render_record_button(compact, cx))
+                    })
                     .child(
                         ui::EditorButton::plain(&theme, "presets")
                             .left_icon("icons/sliders-horizontal.svg")
@@ -15305,7 +15349,13 @@ impl EditorWindow {
                                 if can_reorder {
                                     this.begin_lane_reorder(track_row, event.position, window, cx);
                                 } else {
-                                    this.select_lane_header(kind, lane, cx);
+                                    let add = event.modifiers;
+                                    this.select_lane_header(
+                                        kind,
+                                        lane,
+                                        add.shift || add.secondary(),
+                                        cx,
+                                    );
                                 }
                                 cx.stop_propagation();
                             } else {
@@ -20418,6 +20468,90 @@ mod tests {
                 editor.playhead = 2.;
                 editor.split_at_playhead(window, cx);
                 assert_eq!(counts(editor), (4, 3, 3));
+            });
+        }
+
+        #[gpui::test]
+        fn several_tracks_are_cut_and_deleted_together(cx: &mut gpui::TestAppContext) {
+            let (editor, cx) = split_clip(cx);
+            editor.update_in(cx, |editor, window, cx| {
+                let mut config = editor.project.clone();
+                let timeline = config.timeline.as_mut().unwrap();
+                timeline.zoom_segments = serde_json::from_value(serde_json::json!([
+                    { "start": 1.0, "end": 4.0, "amount": 2.0, "mode": "auto" }
+                ]))
+                .unwrap();
+                timeline.text_segments = serde_json::from_value(serde_json::json!([
+                    { "start": 1.0, "end": 4.0 }
+                ]))
+                .unwrap();
+                editor.set_project(config, window, cx);
+                let counts = |editor: &EditorWindow| {
+                    let timeline = editor.project.timeline.as_ref().unwrap();
+                    (
+                        timeline.segments.len(),
+                        timeline.zoom_segments.len(),
+                        timeline.text_segments.len(),
+                    )
+                };
+                assert_eq!(counts(editor), (2, 1, 1));
+
+                let mut held = Vec::new();
+                for track in [TrackKind::Clip, TrackKind::Zoom, TrackKind::Text] {
+                    held = edits::click_selections(&held, track, 0, false, true);
+                }
+                editor.hold_selections(held, cx);
+                assert!(editor.selection.is_none());
+                editor.playhead = 2.;
+                editor.split_at_playhead(window, cx);
+                assert_eq!(counts(editor), (3, 2, 2));
+                assert_eq!(
+                    editor.held_selections(),
+                    [
+                        Selection::single(TrackKind::Clip, 1),
+                        Selection::single(TrackKind::Zoom, 1),
+                        Selection::single(TrackKind::Text, 1)
+                    ]
+                );
+
+                editor.delete_selection(window, cx);
+                assert_eq!(counts(editor), (2, 1, 1));
+                assert!(editor.held_selections().is_empty());
+                let timeline = editor.project.timeline.as_ref().unwrap();
+                assert_eq!(timeline.zoom_segments[0].end, 2.);
+                assert_eq!(timeline.text_segments[0].end, 2.);
+
+                editor.undo(window, cx);
+                assert_eq!(counts(editor), (3, 2, 2), "one step brings all back");
+            });
+        }
+
+        #[gpui::test]
+        fn track_names_add_to_the_selection_with_a_modifier(cx: &mut gpui::TestAppContext) {
+            let (editor, cx) = split_clip(cx);
+            editor.update_in(cx, |editor, window, cx| {
+                let mut config = editor.project.clone();
+                config.timeline.as_mut().unwrap().zoom_segments =
+                    serde_json::from_value(serde_json::json!([
+                        { "start": 1.0, "end": 4.0, "amount": 2.0, "mode": "auto" }
+                    ]))
+                    .unwrap();
+                editor.set_project(config, window, cx);
+                editor.playhead = 2.;
+                editor.select_lane_header(TrackKind::Zoom, 0, false, cx);
+                editor.select_lane_header(TrackKind::Clip, 0, true, cx);
+                assert_eq!(
+                    editor.held_selections(),
+                    [
+                        Selection::single(TrackKind::Zoom, 0),
+                        Selection::single(TrackKind::Clip, 0)
+                    ]
+                );
+                editor.select_lane_header(TrackKind::Zoom, 0, false, cx);
+                assert_eq!(
+                    editor.held_selections(),
+                    [Selection::single(TrackKind::Zoom, 0)]
+                );
             });
         }
 

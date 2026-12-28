@@ -2642,6 +2642,22 @@ select_first = "Selecciona primero un texto, globo, forma, desenfoque, imagen o 
 tab = "Biblioteca"
 title = "Mi biblioteca"
 
+[editor.media]
+add = "Añadir a la línea de tiempo"
+bin = "Medios"
+delete = "Eliminar del proyecto"
+delete_confirm = "¿Eliminar «{name}» de este proyecto? Sus archivos irán a la papelera al cerrar el editor."
+failed = "No se pudo guardar la lista de medios del proyecto"
+last_clip = "La línea de tiempo necesita al menos un clip. Añade otro primero."
+newest_first = "Más recientes"
+off_timeline = "Fuera de la línea de tiempo"
+oldest_first = "Más antiguos"
+on_timeline = "En la línea de tiempo"
+order = "Cambiar el orden"
+rename = "Cambiar nombre"
+tab = "Medios"
+take_off = "Quitar de la línea de tiempo y conservar aquí"
+
 [editor.side_panel]
 style = "Estilo"
 
@@ -2847,7 +2863,6 @@ record_new = "Grabar un clip nuevo"
 removed_media = "{name} (clips eliminados)"
 save_before_recording_failed = "No se pudo guardar el proyecto actual antes de grabar: {error}"
 split = "Parte {number}"
-title = "Clips"
 
 [editor.clips.error]
 audio_only_mix = "No puedes añadir vídeo a un proyecto de solo audio"
@@ -3828,6 +3843,7 @@ delete_range = "Eliminar rango"
 delete_selected = "Eliminar selección"
 mark_in = "Marcar entrada"
 mark_out = "Marcar salida"
+partly_split = "Algunos elementos seleccionados no se dividieron: el cabezal está demasiado cerca de uno de sus extremos."
 playhead_hint = "Mueve el cabezal dentro de un clip"
 refused_everything = "Eso cortaría todo el vídeo."
 refused_hold = "Una tarjeta de texto a pantalla completa ocupa parte de ese rango."

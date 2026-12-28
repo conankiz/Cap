@@ -45,6 +45,7 @@ use crate::{
     editor_timeline::{clip_timeline_offsets, format_time},
     editor_window::EditorWindow,
     i18n::tr,
+    media_bin::MediaBin,
     session::{Phase, RecordingSession},
     theme::Theme,
     ui,
@@ -838,7 +839,19 @@ impl EditorWindow {
 
     // -- Thumbnails ------------------------------------------------------------
 
-    fn request_clip_thumbnail(&mut self, key: ThumbKey, start: f64, cx: &mut Context<Self>) {
+    pub(crate) fn clip_thumbnail(&self, key: ThumbKey) -> Option<Arc<RenderImage>> {
+        match self.clips.thumbs.get(&key) {
+            Some(ClipThumb::Ready(image)) => Some(image.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn request_clip_thumbnail(
+        &mut self,
+        key: ThumbKey,
+        start: f64,
+        cx: &mut Context<Self>,
+    ) {
         if self.clips.thumbs_inflight >= MAX_THUMBNAIL_LOADS || self.clips.thumbs.contains_key(&key)
         {
             return;
@@ -872,7 +885,7 @@ impl EditorWindow {
         .detach();
     }
 
-    fn clip_is_audio_only(&self, recording_clip: u32) -> bool {
+    pub(crate) fn clip_is_audio_only(&self, recording_clip: u32) -> bool {
         self.instance.as_ref().is_some_and(|instance| {
             instance
                 .render_constants
@@ -897,10 +910,7 @@ impl EditorWindow {
     pub(crate) fn timeline_clip_thumbs(&self) -> Vec<Option<Arc<RenderImage>>> {
         self.clip_segments()
             .iter()
-            .map(|segment| match self.clips.thumbs.get(&thumb_key(segment)) {
-                Some(ClipThumb::Ready(image)) => Some(image.clone()),
-                _ => None,
-            })
+            .map(|segment| self.clip_thumbnail(thumb_key(segment)))
             .collect()
     }
 
@@ -916,16 +926,25 @@ impl EditorWindow {
             .min_h_0()
             .overflow_hidden()
             .child(self.render_clips_header(cx))
-            .child(self.render_clips_body(cx))
+            .child(self.render_media_switch(cx))
+            .child(if self.media.clips {
+                self.render_clips_body(cx).into_any_element()
+            } else {
+                self.render_media_list(cx)
+            })
     }
 
-    fn render_clips_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_clips_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let count = self.clip_segments().len();
+        let count = if self.media.clips {
+            self.clip_segments().len()
+        } else {
+            self.media_count()
+        };
         let importing = self.clips.importing;
         crate::editor_side_panel::panel_header(
             &theme,
-            tr::editor::clips::title(),
+            tr::editor::media::tab(),
             (count > 0).then(|| SharedString::from(tr::editor::clips::count(count))),
             div()
                 .flex()
@@ -1065,10 +1084,7 @@ impl EditorWindow {
 
         let audio_only = self.clip_is_audio_only(segment.recording_clip);
         let thumb_key = thumb_key(segment);
-        let thumb = match self.clips.thumbs.get(&thumb_key) {
-            Some(ClipThumb::Ready(image)) => Some(image.clone()),
-            _ => None,
-        };
+        let thumb = self.clip_thumbnail(thumb_key);
         let group: SharedString = SharedString::from(format!("clip-card-{index}"));
         let probe = {
             let cell = self.clips.card_bounds.clone();
@@ -1882,8 +1898,7 @@ fn reload_imported_editor_if_idle(
             if let Some(prepared) = view.clips.prepared_mp4_import.as_mut()
                 && let Some(at) = at
             {
-                prepared.cut = nearest_cut(&view.timeline.clips, at);
-                prepared.split = split_point(&view.timeline.clips, at);
+                prepared.place = ClipPlace::at(&view.timeline.clips, at);
             }
             match PreparedMp4Import::commit_if_idle(
                 &mut view.clips.prepared_mp4_import,
@@ -1993,6 +2008,49 @@ fn split_point(clips: &[crate::editor_timeline::Segment], at: f64) -> Option<(us
         .map(|index| (index + 1, at))
 }
 
+/// Where a clip goes in among the ones on the timeline. The default is after
+/// the last one.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ClipPlace {
+    /// The clip to go in front of, and when that clip starts; `None` for the
+    /// end.
+    cut: Option<(usize, f64)>,
+    /// The same for a clip that goes inside another one, which is split there
+    /// first; `cut` is used when it cannot be.
+    split: Option<(usize, f64)>,
+}
+
+impl ClipPlace {
+    pub(crate) fn at(clips: &[crate::editor_timeline::Segment], at: f64) -> Self {
+        Self {
+            cut: nearest_cut(clips, at),
+            split: split_point(clips, at),
+        }
+    }
+}
+
+/// Adds `segment` at `place`, moving what follows it later. Returns its index.
+pub(crate) fn insert_clip(
+    timeline: &mut TimelineConfiguration,
+    segment: TimelineSegment,
+    place: ClipPlace,
+) -> usize {
+    let insert = place
+        .split
+        .filter(|(before, at)| edits::split_clip_segment(timeline, *at, Some(before - 1)))
+        .or(place.cut);
+    let duration = segment.duration();
+    timeline.segments.push(segment);
+    let last = timeline.segments.len() - 1;
+    if let Some((before, start)) = insert.filter(|(before, _)| *before < last)
+        && move_clip(timeline, last, before)
+    {
+        edits::open_gap(timeline, start, duration);
+        return before;
+    }
+    last
+}
+
 struct PreparedMp4Import {
     target: PathBuf,
     original_meta: Vec<u8>,
@@ -2001,12 +2059,7 @@ struct PreparedMp4Import {
     segment: MultipleSegment,
     name: Option<String>,
     duration: f64,
-    /// The clip to go in front of, and when that clip starts; `None` for the
-    /// end.
-    cut: Option<(usize, f64)>,
-    /// The same for a clip that goes inside another one, which is split there
-    /// first; `cut` is used when it cannot be.
-    split: Option<(usize, f64)>,
+    place: ClipPlace,
     cancelled: Arc<AtomicBool>,
     directory: PendingImportDirectory,
     _upload_lock: cap_recording::upload_resume::UploadLock,
@@ -2110,8 +2163,7 @@ impl PreparedMp4Import {
             },
             name: imported_clip_name(source),
             duration,
-            cut: None,
-            split: None,
+            place: ClipPlace::default(),
             cancelled,
             directory,
             _upload_lock: upload_lock,
@@ -2147,30 +2199,22 @@ impl PreparedMp4Import {
             config.timeline = self.fallback_timeline.clone();
         }
         let timeline = config.timeline.as_mut().ok_or("Missing project timeline")?;
-        let insert = self
-            .split
-            .filter(|(before, at)| {
-                crate::editor_edits::split_clip_segment(timeline, *at, Some(before - 1))
-            })
-            .or(self.cut);
-        timeline.segments.push(TimelineSegment {
-            recording_clip: index,
-            timescale: 1.0,
-            start: 0.0,
-            end: self.duration,
-            name: self.name.clone(),
-            speed_audio_mode: None,
-            hide_cursor: None,
-            voice_eq: None,
-            volume: None,
-            speed_curve: None,
-        });
-        let last = timeline.segments.len() - 1;
-        if let Some((before, start)) = insert.filter(|(before, _)| *before < last)
-            && move_clip(timeline, last, before)
-        {
-            crate::editor_edits::open_gap(timeline, start, self.duration);
-        }
+        insert_clip(
+            timeline,
+            TimelineSegment {
+                recording_clip: index,
+                timescale: 1.0,
+                start: 0.0,
+                end: self.duration,
+                name: self.name.clone(),
+                speed_audio_mode: None,
+                hide_cursor: None,
+                voice_eq: None,
+                volume: None,
+                speed_curve: None,
+            },
+            self.place,
+        );
         add_clip_configs(&mut config, index, std::slice::from_ref(&self.segment));
         config.validate().map_err(|error| error.to_string())?;
         let backup_path = self
@@ -2218,6 +2262,12 @@ impl PreparedMp4Import {
         }
         if let Err(error) = std::fs::remove_file(&backup_path) {
             tracing::warn!(%error, path = %backup_path.display(), "could not remove completed import backup");
+        }
+        if let Some(name) = &self.name
+            && let Err(error) =
+                MediaBin::load(&self.target).set_name(self.segment.display.path.as_str(), name)
+        {
+            tracing::warn!("the imported video's name could not be kept: {error}");
         }
         Ok(config)
     }
@@ -3891,6 +3941,17 @@ pub(crate) fn append_cap_project_to_editor(
         .write(target_project_path)
         .map_err(|e| format!("Failed to save project config: {e}"))?;
 
+    let mut bin = MediaBin::load(target_project_path);
+    for (&source_index, &index) in &source_to_target_index {
+        let source = &source_segments[source_index as usize].display.path;
+        let copied = &copied_segments[(index - base_index) as usize].display.path;
+        if let Some(at) = crate::media_bin::modified_at(&source_path.join(source.as_str()))
+            && let Err(error) = bin.set_recorded_at(copied.as_str(), at)
+        {
+            tracing::warn!("when the clip was recorded could not be kept: {error}");
+        }
+    }
+
     Ok(copied_segments.len())
 }
 
@@ -4266,8 +4327,8 @@ mod tests {
     fn an_import_inside_a_clip_splits_it_and_moves_what_follows() {
         let fixture = ImportFixture::new(MP4_WITHOUT_AUDIO);
         let mut prepared = fixture.prepare(Arc::new(AtomicBool::new(false)));
-        prepared.cut = Some((0, 0.));
-        prepared.split = Some((1, 0.3));
+        prepared.place.cut = Some((0, 0.));
+        prepared.place.split = Some((1, 0.3));
         let length = prepared.duration;
         let mut latest = fixture.config.clone();
         let timeline = latest.timeline.as_mut().unwrap();
@@ -4330,6 +4391,10 @@ mod tests {
             assert_eq!(timeline.segments[1].recording_clip, 1);
             assert_eq!(timeline.segments[1].name.as_deref(), Some("source"));
             assert!(timeline.segments[1].end > 0.0);
+            assert_eq!(
+                MediaBin::load(&fixture.project).name(imported.display.path.as_str()),
+                Some("source")
+            );
             let mut without_append = result;
             let _ = without_append.timeline.as_mut().unwrap().segments.pop();
             without_append.clips.retain(|clip| clip.index != 1);
@@ -4598,6 +4663,17 @@ mod tests {
             1
         );
         assert_eq!(clip_order(&project), vec![1]);
+        let recorded = |project: &Path, index: usize| {
+            let meta = RecordingMeta::load_for_project(project).unwrap();
+            let segments = studio_segments_for_import(meta.studio_meta().unwrap());
+            let video = segments[index].display.path.as_str();
+            MediaBin::load(project).recorded_at(video)
+        };
+        assert_eq!(
+            recorded(&project, 1),
+            recorded(&fixture.project, 0),
+            "a copied recording keeps when it was made"
+        );
 
         let other = fixture.root.join("other");
         std::fs::create_dir(&other).unwrap();

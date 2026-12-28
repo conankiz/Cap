@@ -113,6 +113,7 @@ mod looks;
 mod mac_services;
 mod main_window;
 mod media_access;
+mod media_bin;
 mod meetings;
 mod meetings_ui;
 mod menus;

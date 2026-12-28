@@ -2644,6 +2644,22 @@ select_first = "Select a text, callout, shape, blur, image or sound on the timel
 tab = "Library"
 title = "My Library"
 
+[editor.media]
+add = "Add to timeline"
+bin = "Media Bin"
+delete = "Delete from project"
+delete_confirm = { text = "Delete \"{name}\" from this project? Its files go to the Trash when you close the editor.", context = "{name} is the name of a recording in the project." }
+failed = "The project's media list couldn't be saved"
+last_clip = "The timeline needs at least one clip. Add another one first."
+newest_first = { text = "Newest first", context = "Order of the recordings listed in the Media Bin." }
+off_timeline = "Not on the timeline"
+oldest_first = { text = "Oldest first", context = "Order of the recordings listed in the Media Bin." }
+on_timeline = "On the timeline"
+order = "Change the order"
+rename = "Rename"
+tab = { text = "Media", context = "Tab of the editor's side panel that lists the project's recordings and clips." }
+take_off = "Remove from timeline and keep it here"
+
 [editor.side_panel]
 style = { text = "Style", context = "Tab of the editor's side panel that holds the look settings: background, camera, audio, cursor, captions." }
 
@@ -2849,7 +2865,6 @@ record_new = "Record a new clip"
 removed_media = { text = "{name} (removed clips)", context = "Name of the folder moved to the system Trash that holds the media of clips deleted from a recording; {name} is the recording name." }
 save_before_recording_failed = "Could not save the current project before recording: {error}"
 split = { text = "Split {number}", context = "Default name of a later piece cut from the same clip; {number} starts at 1." }
-title = "Clips"
 
 [editor.clips.error]
 audio_only_mix = "You can’t add video to an audio-only project"
@@ -3830,6 +3845,7 @@ delete_range = "Delete range"
 delete_selected = "Delete selected"
 mark_in = "Mark in"
 mark_out = "Mark out"
+partly_split = "Some of the selected items weren't split: the playhead is too close to one of their ends."
 playhead_hint = "Move the playhead into a clip"
 refused_everything = "That would cut the whole video."
 refused_hold = "A fullscreen text card holds part of that range."

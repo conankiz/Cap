@@ -10692,6 +10692,11 @@ pub fn reload_editor(project_path: &Path, cx: &mut App) {
             })
             .ok();
     }
+    if let Some(handle) = editor_window_handle(&key, cx) {
+        handle
+            .update(cx, |view, window, cx| view.show_added_media(window, cx))
+            .ok();
+    }
 }
 
 /// `editor_window_for_path` (`src-tauri/src/windows.rs:3699-3706`): the live

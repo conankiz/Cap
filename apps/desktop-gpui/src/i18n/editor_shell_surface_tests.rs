@@ -7,6 +7,7 @@ pub(super) fn is_editor_shell_surface_key(key: &str) -> bool {
         "editor.export.",
         "editor.library.",
         "editor.markers.",
+        "editor.media.",
         "editor.modal.",
         "editor.preparing.",
         "editor.quick_tools.",
@@ -30,6 +31,7 @@ const FORMATTED: &[&str] = &[
     "editor.library.imported",
     "editor.library.importing_video",
     "editor.library.saved",
+    "editor.media.delete_confirm",
     "editor.window.frame_image.capture_name",
     "editor.window.frame_image.failed",
     "editor.window.frame_image.words_copied",
@@ -228,6 +230,31 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         ),
         (tr::editor::library::tab(), "Library"),
         (tr::editor::library::title(), "My Library"),
+        (tr::editor::media::add(), "Add to timeline"),
+        (tr::editor::media::bin(), "Media Bin"),
+        (tr::editor::media::delete(), "Delete from project"),
+        (
+            tr::editor::media::failed(),
+            "The project's media list couldn't be saved",
+        ),
+        (
+            tr::editor::media::last_clip(),
+            "The timeline needs at least one clip. Add another one first.",
+        ),
+        (tr::editor::media::newest_first(), "Newest first"),
+        (tr::editor::media::off_timeline(), "Not on the timeline"),
+        (tr::editor::media::oldest_first(), "Oldest first"),
+        (tr::editor::media::on_timeline(), "On the timeline"),
+        (tr::editor::media::order(), "Change the order"),
+        (tr::editor::media::rename(), "Rename"),
+        (
+            tr::editor::media::take_off(),
+            "Remove from timeline and keep it here",
+        ),
+        (
+            tr::editor::window::timeline_menu::partly_split(),
+            "Some of the selected items weren't split: the playhead is too close to one of their ends.",
+        ),
         (
             tr::editor::quick_tools::place_zoom(),
             "Click where you want to zoom in",
@@ -333,7 +360,7 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         (tr::editor::clips::record(), "Record"),
         (tr::editor::clips::record_new(), "Record a new clip"),
         (tr::editor::side_panel::style(), "Style"),
-        (tr::editor::clips::title(), "Clips"),
+        (tr::editor::media::tab(), "Media"),
         (
             tr::editor::export::advanced::bits_per_pixel(),
             "Bits per pixel",
@@ -2059,6 +2086,10 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
     assert_eq!(
         tr::editor::window::frame_image::words_copied(12),
         "Copied 12 words"
+    );
+    assert_eq!(
+        tr::editor::media::delete_confirm("Intro"),
+        "Delete \"Intro\" from this project? Its files go to the Trash when you close the editor."
     );
     assert_eq!(tr::editor::clips::count(1), "1 clip");
     assert_eq!(tr::editor::clips::count(3), "3 clips");
