@@ -1,10 +1,14 @@
 use cap_project::{
-    ArrowStyle, CalloutStyle, CounterStyle, RedactStyle, ShapeForm, SpotlightShape, TextStyle,
+    ArrowStyle, CalloutStyle, CounterStyle, LineStyle, RedactStyle, ShapeForm, SpotlightShape,
+    TextStyle,
 };
 use gpui::{Render, SharedString};
 
 use super::*;
 use crate::screenshot_tools::{self as tools, Control, ToolSettings};
+
+#[path = "tool_styles.rs"]
+mod styles;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolPopover {
@@ -17,12 +21,16 @@ pub enum ToolPopover {
     CounterStyle,
     CalloutStyle,
     ShapeForm,
+    LineStyle,
+    Styles,
 }
 
 impl ToolPopover {
     fn anchor(self) -> Control {
         match self {
             Self::CalloutStyle => Control::CalloutStyle,
+            Self::LineStyle => Control::LineStyle,
+            Self::Styles => Control::Styles,
             Self::ShapeForm => Control::ShapeForm,
             Self::Color => Control::Color,
             Self::Size => Control::Size,
@@ -83,7 +91,7 @@ impl ToolSlider {
     }
 }
 
-const ALL_CONTROLS: [Control; 15] = [
+const ALL_CONTROLS: [Control; 17] = [
     Control::Color,
     Control::Size,
     Control::ArrowStyle,
@@ -99,11 +107,14 @@ const ALL_CONTROLS: [Control; 15] = [
     Control::CalloutStyle,
     Control::ShapeForm,
     Control::Fill,
+    Control::LineStyle,
+    Control::Styles,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Placement {
     Below,
+    Under,
     Centered,
     Over,
 }
@@ -186,6 +197,29 @@ const SHAPE_FORMS: [(ShapeForm, &str); 9] = [
     (ShapeForm::Check, "icons/check.svg"),
     (ShapeForm::Cross, "icons/x.svg"),
 ];
+
+fn line_style_label(style: LineStyle) -> SharedString {
+    let dashed = |number: i64| SharedString::from(tr::screenshot_tools::line::dashed(number));
+    match style {
+        LineStyle::Solid => tr::screenshot_tools::line::solid().into(),
+        LineStyle::Dashed1 => dashed(1),
+        LineStyle::Dashed2 => dashed(2),
+        LineStyle::Dashed3 => dashed(3),
+        LineStyle::Dashed4 => dashed(4),
+        LineStyle::Dashed5 => dashed(5),
+        LineStyle::Dashed6 => dashed(6),
+        LineStyle::Cloud => tr::screenshot_tools::line::cloud().into(),
+        LineStyle::FencelineCircle => tr::screenshot_tools::line::fenceline_circle().into(),
+        LineStyle::FencelineSquare => tr::screenshot_tools::line::fenceline_square().into(),
+        LineStyle::Gas => tr::screenshot_tools::line::gas().into(),
+        LineStyle::HotWater => tr::screenshot_tools::line::hot_water().into(),
+        LineStyle::ZigZag => tr::screenshot_tools::line::zig_zag().into(),
+        LineStyle::Insulation => tr::screenshot_tools::line::insulation().into(),
+        LineStyle::Double => tr::screenshot_tools::line::double().into(),
+        LineStyle::Tracks => tr::screenshot_tools::line::tracks().into(),
+        LineStyle::Road => tr::screenshot_tools::line::road().into(),
+    }
+}
 
 fn callout_style_label(style: CalloutStyle) -> &'static str {
     match style {
@@ -329,6 +363,7 @@ impl ScreenshotEditorWindow {
         );
         self.text_subscriptions.push(subscription);
         self.annotation_state.hex_input = Some(input);
+        self.init_saved_styles(window, cx);
     }
 
     pub(crate) fn options_tool(&self) -> Tool {
@@ -1377,6 +1412,10 @@ impl ScreenshotEditorWindow {
             self.annotation_state.favorite_menu = None;
             self.annotation_state.favorite_hover = None;
             self.annotation_state.counter_size_open = false;
+            if popover == ToolPopover::Styles {
+                self.annotation_state.renamed_style = None;
+                self.annotation_state.saved_styles = tools::load_styles();
+            }
             self.annotation_state.tools.refresh_settings();
             self.sync_favorites();
             if popover == ToolPopover::Color
@@ -1412,6 +1451,9 @@ impl ScreenshotEditorWindow {
         let settings = &self.annotation_state.tools;
         let element = match control {
             Control::Color => self.more_colors_button(cx),
+            Control::LineStyle if !self.line_style_applies() => return None,
+            Control::LineStyle => self.line_style_button(cx),
+            Control::Styles => self.render_style_buttons(cx),
             Control::Size => self.control_button(
                 "screenshot-tool-size",
                 ToolPopover::Size,
@@ -1655,13 +1697,13 @@ impl ScreenshotEditorWindow {
         let theme = self.theme;
         let quiet = self.tooltips_quiet();
         let controls = tools::controls(self.options_tool());
-        let mut row = div()
+        let row = div()
             .id("screenshot-properties-row")
             .occlude()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(20.))
+            .gap(px(12.))
             .w_full()
             .h(px(PROPERTIES_ROW_HEIGHT))
             .flex_shrink_0()
@@ -1672,18 +1714,29 @@ impl ScreenshotEditorWindow {
             .bg(crate::screenshot_canvas::chrome_bg(&theme))
             .text_size(px(12.))
             .text_color(theme.gray_11);
+        let styles = self.control_element(Control::Styles, quiet, cx);
+        // The tool's own controls scroll in a narrow window; the styles stay put.
+        let mut shown = div()
+            .id("screenshot-properties")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(20.))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .pl(px(4.))
+            .overflow_x_scroll();
         if controls.is_empty() {
-            return Some(
-                row.child(tr::screenshot_tools::control::none())
-                    .into_any_element(),
-            );
+            shown = shown.child(tr::screenshot_tools::control::none());
         }
         for &control in controls {
             let Some(element) = self.control_element(control, quiet, cx) else {
                 continue;
             };
             let label = match control {
-                Control::Color | Control::Lock | Control::Fill => None,
+                Control::Color | Control::Lock | Control::Fill | Control::Styles => None,
+                Control::LineStyle => Some(tr::screenshot_tools::control::line_style()),
                 Control::CalloutStyle => Some(tr::screenshot_tools::control::callout_style()),
                 Control::ShapeForm => Some(tr::screenshot_tools::control::shape_form()),
                 Control::Size | Control::TextSize => {
@@ -1707,13 +1760,13 @@ impl ScreenshotEditorWindow {
             if control == Control::Color {
                 group = group.child(self.render_inline_swatches(cx));
             }
-            row = row.child(
+            shown = shown.child(
                 group
                     .when_some(label, |this, label| this.child(label))
                     .child(element),
             );
         }
-        Some(row.into_any_element())
+        Some(row.child(shown).children(styles).into_any_element())
     }
 
     fn render_inline_swatches(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1952,6 +2005,8 @@ impl ScreenshotEditorWindow {
             ToolPopover::RedactStyle => self.render_redact_popover(cx),
             ToolPopover::SpotlightShape => self.render_spotlight_popover(cx),
             ToolPopover::CounterStyle => self.render_counter_popover(cx),
+            ToolPopover::LineStyle => self.render_line_popover(viewport.height, cx),
+            ToolPopover::Styles => self.render_styles_popover(viewport.height, cx),
             ToolPopover::CalloutStyle => self.icon_rows(
                 "screenshot-tool-callout",
                 &CALLOUT_STYLES,
@@ -1988,6 +2043,10 @@ impl ScreenshotEditorWindow {
             Placement::Below => (
                 anchor_x + anchor_w / 2. - width / 2.,
                 (anchor_y + anchor_h / 2.) * 2. + 1.,
+            ),
+            Placement::Under => (
+                anchor_x + anchor_w / 2. - width / 2.,
+                anchor_y + anchor_h + 6.,
             ),
             Placement::Centered => (anchor_x + anchor_w / 2. - width / 2., anchor_y),
             Placement::Over => (anchor_x - 11., anchor_y),
@@ -2109,6 +2168,8 @@ impl ScreenshotEditorWindow {
             }
             ToolPopover::CalloutStyle => (150., Placement::Over),
             ToolPopover::ShapeForm => (190., Placement::Over),
+            ToolPopover::LineStyle => (264., Placement::Under),
+            ToolPopover::Styles => (270., Placement::Under),
             ToolPopover::Size => (61., Placement::Centered),
             ToolPopover::ArrowStyle => (149., Placement::Over),
             ToolPopover::TextStyle => (187., Placement::Over),

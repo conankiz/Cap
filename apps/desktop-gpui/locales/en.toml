@@ -5705,6 +5705,7 @@ counter_style = "Counter style"
 dim = "Dim"
 filled = "Filled"
 intensity = "Intensity"
+line_style = "Line style"
 lock_canvas = "Lock canvas"
 more_colors = { text = "More colors", context = "Tooltip on the + after the color swatches in the screenshot editor: opens custom and saved colors." }
 none = "Pick a tool or select a shape to change how it looks."
@@ -5741,6 +5742,20 @@ spotlight = "Spotlight tool"
 text_tool = "Text tool"
 title = "Image editor tools"
 
+[screenshot_tools.line]
+cloud = "Cloud"
+dashed = { text = "Dashed {number}", context = "One of six dashed line patterns in the screenshot editor. {number} is 1 to 6." }
+double = "Double line"
+fenceline_circle = "Fenceline circle"
+fenceline_square = "Fenceline square"
+gas = { text = "Gas", context = "A gas pipe line on a plan, in the list of line styles." }
+hot_water = "Hot water"
+insulation = "Insulation"
+road = "Road"
+solid = "Solid"
+tracks = { text = "Tracks", context = "A railway track line on a plan, in the list of line styles." }
+zig_zag = "Zigzag"
+
 [screenshot_tools.redact]
 black_out = "Black out"
 pixelate = "Pixelate"
@@ -5771,6 +5786,14 @@ triangle = "Triangle"
 ellipse = "Ellipse"
 rectangle = "Rectangle"
 rounded_rectangle = "Rounded rectangle"
+
+[screenshot_tools.styles]
+add = "Add style"
+default_name = { text = "{tool} {number}", context = "The name a saved drawing style starts with, for example Arrow 2. {tool} is a drawing tool, {number} a count." }
+empty = "Set a color, size and line, then click Add style to use them again."
+rename = "Rename"
+title = "My styles"
+tooltip = "Use a saved style"
 
 [screenshot_tools.text_styles]
 boxed = "Box"

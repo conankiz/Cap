@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use cap_project::{
     Annotation, AnnotationKind, AnnotationStyle, AnnotationType, ArrowStyle, CalloutStyle,
-    CounterStyle, MaskType, RedactStyle, ShapeForm, SpotlightShape, TextStyle,
+    CounterStyle, LineStyle, MaskType, RedactStyle, ShapeForm, SpotlightShape, TextStyle,
 };
 use serde_json::{Map, Value};
 
@@ -13,7 +13,11 @@ use crate::screenshot_annotations::{
 };
 
 mod forms;
+mod lines;
+mod presets;
 pub use forms::*;
+pub use lines::*;
+pub use presets::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Control {
@@ -32,23 +36,25 @@ pub enum Control {
     CalloutStyle,
     ShapeForm,
     Fill,
+    LineStyle,
+    Styles,
 }
 
 pub fn controls(tool: Tool) -> &'static [Control] {
     use Control::*;
     match tool {
         Tool::Select => &[],
-        Tool::Rectangle | Tool::Line => &[Color, Size],
-        Tool::Circle => &[Color, Size, Fill],
-        Tool::Shape => &[Color, ShapeForm, Fill, Size],
+        Tool::Rectangle | Tool::Line => &[Color, Size, LineStyle],
+        Tool::Circle => &[Color, Size, LineStyle, Fill],
+        Tool::Shape => &[Color, ShapeForm, Fill, Size, LineStyle],
         Tool::Callout => &[Color, TextSize, CalloutStyle, Fill],
         Tool::FilledRectangle => &[Color],
-        Tool::Arrow => &[Color, Size, ArrowStyle],
+        Tool::Arrow => &[Color, Size, LineStyle, ArrowStyle],
         Tool::Text => &[Color, TextSize, TextStyle],
         Tool::Mask => &[RedactStyle, Intensity],
         Tool::Spotlight => &[SpotlightShape, Dim],
         Tool::Counter => &[Color, Size, CounterStyle],
-        Tool::Draw => &[Color, Size, Lock],
+        Tool::Draw => &[Color, Size, LineStyle, Lock],
         // No opacity control: the reference highlighter has none; it keeps the default alpha.
         Tool::Highlighter => &[Color, Size, Lock],
     }
@@ -436,6 +442,7 @@ pub struct ToolSettings {
     pub stroke_width: f64,
     pub counter_size: f64,
     pub text_size: f64,
+    pub line_style: LineStyle,
     pub arrow_style: ArrowStyle,
     pub text_style: TextStyle,
     pub redact_style: RedactStyle,
@@ -468,6 +475,7 @@ impl Default for ToolSettings {
             stroke_width: STROKE_WIDTHS[DEFAULT_STROKE_INDEX],
             counter_size: DEFAULT_COUNTER_SIZE,
             text_size: DEFAULT_TEXT_SIZE,
+            line_style: LineStyle::Solid,
             arrow_style: ArrowStyle::Standard,
             text_style: TextStyle::Standard,
             redact_style: RedactStyle::Pixelate,
@@ -499,6 +507,7 @@ pub mod keys {
     pub const STROKE_WIDTH: &str = "strokeWidth";
     pub const COUNTER_SIZE: &str = "counterSize";
     pub const TEXT_SIZE: &str = "textSize";
+    pub const LINE_STYLE: &str = "lineStyle";
     pub const ARROW_STYLE: &str = "arrowStyle";
     pub const TEXT_STYLE: &str = "textStyle";
     pub const REDACT_STYLE: &str = "redactStyle";
@@ -718,6 +727,7 @@ impl ToolSettings {
             counter_size: number_in(map, keys::COUNTER_SIZE, 6., 120.)
                 .unwrap_or(defaults.counter_size),
             text_size: number_in(map, keys::TEXT_SIZE, 6., 400.).unwrap_or(defaults.text_size),
+            line_style: enum_from(map, keys::LINE_STYLE).unwrap_or(defaults.line_style),
             arrow_style: enum_from(map, keys::ARROW_STYLE).unwrap_or(defaults.arrow_style),
             text_style: enum_from(map, keys::TEXT_STYLE).unwrap_or(defaults.text_style),
             redact_style: enum_from(map, keys::REDACT_STYLE).unwrap_or(defaults.redact_style),
@@ -802,6 +812,7 @@ impl ToolSettings {
         map.insert(keys::STROKE_WIDTH.into(), Value::from(self.stroke_width));
         map.insert(keys::COUNTER_SIZE.into(), Value::from(self.counter_size));
         map.insert(keys::TEXT_SIZE.into(), Value::from(self.text_size));
+        map.insert(keys::LINE_STYLE.into(), enum_value(self.line_style));
         map.insert(keys::ARROW_STYLE.into(), enum_value(self.arrow_style));
         map.insert(keys::TEXT_STYLE.into(), enum_value(self.text_style));
         map.insert(keys::REDACT_STYLE.into(), enum_value(self.redact_style));
@@ -1078,6 +1089,9 @@ pub fn new_annotation(
         shadow: (settings.draw_shadow && casts_shadow(tool)).then_some(true),
         ..AnnotationStyle::default()
     };
+    if controls(tool).contains(&Control::LineStyle) && settings.line_style != LineStyle::Solid {
+        style.line_style = Some(settings.line_style);
+    }
     let mut annotation = Annotation {
         id,
         annotation_type,
@@ -1525,12 +1539,13 @@ pub fn shape_ops(annotation: &Annotation, unit: f64) -> Vec<Op> {
     let rect = normalized_rect(annotation);
     let mut ops = Vec::new();
     let kind = kind_of(annotation);
+    let line = line_style_of(annotation);
 
     match annotation.annotation_type {
         AnnotationType::Rectangle => match kind {
             Some(AnnotationKind::Spotlight) => {}
             Some(AnnotationKind::Callout) => ops.extend(callout_ops(annotation, unit)),
-            Some(AnnotationKind::Shape) => ops.extend(form_ops(annotation)),
+            Some(AnnotationKind::Shape) => ops.extend(form_ops(annotation, unit)),
             Some(AnnotationKind::FilledRectangle) => {
                 if let Some(color) = fill {
                     ops.push(Op::Fill {
@@ -1549,12 +1564,7 @@ pub fn shape_ops(annotation: &Annotation, unit: f64) -> Vec<Op> {
                 if let Some(color) = stroke
                     && width > 0.
                 {
-                    ops.push(Op::Stroke {
-                        path: rect_path(rect),
-                        color,
-                        width,
-                        round: false,
-                    });
+                    ops.extend(line_ops(rect_path(rect), line, color, width, false, unit));
                 }
             }
         },
@@ -1573,12 +1583,14 @@ pub fn shape_ops(annotation: &Annotation, unit: f64) -> Vec<Op> {
                 && let Some(color) = stroke
                 && width > 0.
             {
-                ops.push(Op::Stroke {
-                    path: ellipse_path(rect),
+                ops.extend(line_ops(
+                    ellipse_path(rect),
+                    line,
                     color,
                     width,
-                    round: false,
-                });
+                    false,
+                    unit,
+                ));
             }
         }
         AnnotationType::Arrow => {
@@ -1599,12 +1611,15 @@ pub fn shape_ops(annotation: &Annotation, unit: f64) -> Vec<Op> {
                 return ops;
             }
             let highlighter = kind == Some(AnnotationKind::Highlighter);
-            ops.push(Op::Stroke {
-                path: smooth_cmds(&points),
+            let line = if highlighter { LineStyle::Solid } else { line };
+            ops.extend(line_ops(
+                smooth_cmds(&points),
+                line,
                 color,
                 width,
-                round: !highlighter,
-            });
+                !highlighter,
+                unit,
+            ));
         }
         AnnotationType::Mask => {
             if redact_style_of(annotation) == Some(RedactStyle::BlackOut) {
@@ -1805,12 +1820,26 @@ fn arrow_ops(annotation: &Annotation, color: Rgba, unit: f64) -> Vec<Op> {
         if width <= 0. {
             return Vec::new();
         }
-        return vec![Op::Stroke {
-            path: vec![Cmd::Move(start.0, start.1), Cmd::Line(end.0, end.1)],
+        return line_ops(
+            vec![Cmd::Move(start.0, start.1), Cmd::Line(end.0, end.1)],
+            line_style_of(annotation),
             color,
             width,
-            round: true,
-        }];
+            true,
+            unit,
+        );
+    }
+    let line = line_style_of(annotation);
+    if line != LineStyle::Solid {
+        let mut shaft = vec![Cmd::Move(start.0, start.1)];
+        if is_curved(annotation) {
+            let control = curve_control(start, end, bend_of(annotation));
+            shaft.push(Cmd::Quad(control.0, control.1, end.0, end.1));
+        } else {
+            shaft.push(Cmd::Line(end.0, end.1));
+        }
+        let both_ends = arrow_style_of(annotation) == ArrowStyle::Double;
+        return styled_arrow(&shaft, line, both_ends, color, width, unit);
     }
     let mut ops = Vec::new();
     match arrow_style_of(annotation) {
@@ -1950,6 +1979,7 @@ pub fn edge_hit(annotation: &Annotation, point: (f64, f64), handle_size: f64) ->
 
 pub fn hit_styled(annotation: &Annotation, point: (f64, f64), tolerance: f64) -> Option<bool> {
     annotation.style.as_ref()?;
+    let tolerance = tolerance.max(line_reach(annotation));
     match kind_of(annotation) {
         Some(AnnotationKind::Callout) => return Some(hit_callout(annotation, point, tolerance)),
         Some(AnnotationKind::Shape) => return Some(hit_form(annotation, point, tolerance)),

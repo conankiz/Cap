@@ -1617,6 +1617,10 @@ pub struct AnnotationState {
     own_button_close: bool,
     popover_task: Option<gpui::Task<()>>,
     custom_open: bool,
+    saved_styles: Vec<crate::screenshot_tools::SavedStyle>,
+    style_input: Option<Entity<ui::TextInputState>>,
+    /// The saved style being renamed.
+    renamed_style: Option<String>,
     counter_size_open: bool,
     counter_size_row: BoundsCell,
     hex_edited: bool,
@@ -4848,17 +4852,21 @@ fn paint_layer(paint: &LayerPaint, bounds: Bounds<Pixels>, window: &mut Window, 
                         }
                     })
                     .collect();
-                paint_op(
-                    &crate::screenshot_tools::Op::Stroke {
-                        path: segments,
-                        color,
-                        width: temp.stroke_width,
-                        round: !highlighter,
-                    },
-                    origin,
-                    scale,
-                    window,
-                );
+                let line = if highlighter {
+                    cap_project::LineStyle::Solid
+                } else {
+                    crate::screenshot_tools::line_style_of(temp)
+                };
+                for op in crate::screenshot_tools::line_ops(
+                    segments,
+                    line,
+                    color,
+                    temp.stroke_width,
+                    !highlighter,
+                    1.,
+                ) {
+                    paint_op(&op, origin, scale, window);
+                }
             }
         } else if !crate::screenshot_tools::is_kind(temp, AnnotationKind::Spotlight) {
             paint_styled(

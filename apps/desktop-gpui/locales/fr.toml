@@ -5703,6 +5703,7 @@ counter_style = "Style du compteur"
 dim = "Assombrir"
 filled = "Remplie"
 intensity = "Intensité"
+line_style = "Style de ligne"
 lock_canvas = "Verrouiller le canevas"
 more_colors = "Plus de couleurs"
 none = "Choisissez un outil ou sélectionnez une forme pour modifier son apparence."
@@ -5739,6 +5740,20 @@ spotlight = "Outil Projecteur"
 text_tool = "Outil Texte"
 title = "Outils de l’éditeur d’images"
 
+[screenshot_tools.line]
+cloud = "Nuage"
+dashed = "Tirets {number}"
+double = "Ligne double"
+fenceline_circle = "Clôture à cercles"
+fenceline_square = "Clôture à carrés"
+gas = "Gaz"
+hot_water = "Eau chaude"
+insulation = "Isolation"
+road = "Route"
+solid = "Continue"
+tracks = "Rails"
+zig_zag = "Zigzag"
+
 [screenshot_tools.redact]
 black_out = "Noircir"
 pixelate = "Pixeliser"
@@ -5769,6 +5784,14 @@ triangle = "Triangle"
 ellipse = "Ellipse"
 rectangle = "Rectangle"
 rounded_rectangle = "Rectangle arrondi"
+
+[screenshot_tools.styles]
+add = "Ajouter un style"
+default_name = "{tool} {number}"
+empty = "Choisissez une couleur, une taille et une ligne, puis cliquez sur « Ajouter un style » pour les réutiliser."
+rename = "Renommer"
+title = "Mes styles"
+tooltip = "Utiliser un style enregistré"
 
 [screenshot_tools.text_styles]
 boxed = "Encadré"

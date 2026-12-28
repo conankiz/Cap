@@ -456,6 +456,7 @@ mod tests {
         include_str!("screenshot_editor.rs"),
         include_str!("screenshot_annotations.rs"),
         include_str!("screenshot_annotations/tool_bar.rs"),
+        include_str!("screenshot_annotations/tool_styles.rs"),
         // The crop overlay's own ratio glyph.
         include_str!("screenshot_crop.rs"),
         include_str!("screenshot_canvas/crop_mode.rs"),

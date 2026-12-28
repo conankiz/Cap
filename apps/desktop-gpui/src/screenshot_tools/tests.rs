@@ -130,7 +130,7 @@ fn each_tool_shows_the_reference_controls() {
     use Control::*;
     assert!(controls(Tool::Select).is_empty());
     assert_eq!(controls(Tool::FilledRectangle), &[Color]);
-    assert_eq!(controls(Tool::Arrow), &[Color, Size, ArrowStyle]);
+    assert_eq!(controls(Tool::Arrow), &[Color, Size, LineStyle, ArrowStyle]);
     assert_eq!(controls(Tool::Text), &[Color, TextSize, TextStyle]);
     assert_eq!(controls(Tool::Mask), &[RedactStyle, Intensity]);
     assert_eq!(controls(Tool::Spotlight), &[SpotlightShape, Dim]);
@@ -1435,4 +1435,255 @@ fn a_callouts_size_changes_its_font_and_grows_away_from_its_tail() {
     assert!(close(tail_tip(&made), tip));
     assert!(apply_color(&mut made, "#007AFF"));
     assert_eq!(color_of(&made), "#007AFF");
+}
+
+fn stroked(tool: Tool, line_style: LineStyle) -> Annotation {
+    let settings = ToolSettings {
+        line_style,
+        stroke_width: 4.,
+        draw_shadow: false,
+        ..ToolSettings::default()
+    };
+    let mut annotation = new_annotation(tool, &settings, (100., 100.), "a".into()).unwrap();
+    annotation.width = 400.;
+    annotation.height = if tool == Tool::Line { 0. } else { 260. };
+    if tool == Tool::Draw {
+        annotation.points = Some(vec![[100., 100.], [260., 200.], [420., 120.], [560., 300.]]);
+    }
+    annotation
+}
+
+#[test]
+fn every_line_style_draws_near_its_path_on_every_outline() {
+    for tool in [
+        Tool::Line,
+        Tool::Arrow,
+        Tool::Rectangle,
+        Tool::Circle,
+        Tool::Shape,
+        Tool::Draw,
+    ] {
+        let plain = ops_bounds(&shape_ops(&stroked(tool, LineStyle::Solid), 1.)).unwrap();
+        for style in LINE_STYLES {
+            let annotation = stroked(tool, style);
+            let ops = shape_ops(&annotation, 1.);
+            assert!(!ops.is_empty(), "{tool:?} {style:?}");
+            assert!(
+                ops.iter().flat_map(Op::path).all(|cmd| match *cmd {
+                    Cmd::Move(x, y) | Cmd::Line(x, y) => x.is_finite() && y.is_finite(),
+                    Cmd::Quad(a, b, x, y) => [a, b, x, y].iter().all(|at| at.is_finite()),
+                    Cmd::Cubic(a, b, c, d, x, y) =>
+                        [a, b, c, d, x, y].iter().all(|at| at.is_finite()),
+                    Cmd::Close => true,
+                }),
+                "{tool:?} {style:?}"
+            );
+            let bounds = ops_bounds(&ops).unwrap();
+            let room = line_reach(&annotation) * 2. + 30.;
+            assert!(bounds.x >= plain.x - room, "{tool:?} {style:?}");
+            assert!(bounds.y >= plain.y - room, "{tool:?} {style:?}");
+            assert!(
+                bounds.width <= plain.width + room * 2.,
+                "{tool:?} {style:?}"
+            );
+            assert!(
+                bounds.height <= plain.height + room * 2.,
+                "{tool:?} {style:?}"
+            );
+            assert!(bounds.width >= plain.width * 0.9, "{tool:?} {style:?}");
+        }
+    }
+}
+
+#[test]
+fn a_dashed_line_starts_and_ends_with_a_dash() {
+    for style in LINE_STYLES {
+        let ops = shape_ops(&stroked(Tool::Line, style), 1.);
+        let Some(first) = ops[0].path().first() else {
+            panic!("{style:?} drew nothing");
+        };
+        if matches!(
+            style,
+            LineStyle::Dashed1
+                | LineStyle::Dashed2
+                | LineStyle::Dashed3
+                | LineStyle::Dashed4
+                | LineStyle::Dashed5
+                | LineStyle::Dashed6
+        ) {
+            assert_eq!(*first, Cmd::Move(100., 100.));
+            let Some(Cmd::Line(x, _)) = ops[0].path().last() else {
+                panic!("{style:?} ended without a dash");
+            };
+            assert!((x - 500.).abs() < 0.01, "{style:?} ended at {x}");
+            let dashes = ops[0]
+                .path()
+                .iter()
+                .filter(|cmd| matches!(cmd, Cmd::Move(..)))
+                .count();
+            assert!(dashes > 4, "{style:?} drew {dashes} dashes");
+        }
+    }
+}
+
+#[test]
+fn a_line_too_short_for_its_pattern_still_shows() {
+    for style in LINE_STYLES {
+        for length in [0., 0.5, 3., 12.] {
+            let mut annotation = stroked(Tool::Line, style);
+            annotation.width = length;
+            assert!(!shape_ops(&annotation, 1.).is_empty(), "{style:?} {length}");
+        }
+    }
+}
+
+#[test]
+fn symbols_stay_off_the_corners_of_a_rectangle() {
+    let ops = shape_ops(&stroked(Tool::Rectangle, LineStyle::Gas), 1.);
+    let corners = [(100., 100.), (500., 100.), (500., 360.), (100., 360.)];
+    let letters = ops.last().unwrap();
+    for cmd in letters.path() {
+        if let Cmd::Move(x, y) | Cmd::Line(x, y) = *cmd {
+            for corner in corners {
+                assert!((x - corner.0).hypot(y - corner.1) > 12.);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wide_line_style_is_hit_on_its_outer_lines_and_a_fill_has_none() {
+    let double = stroked(Tool::Line, LineStyle::Double);
+    let plain = stroked(Tool::Line, LineStyle::Solid);
+    assert_eq!(hit_styled(&double, (300., 110.), 4.), Some(true));
+    assert_eq!(hit_styled(&plain, (300., 110.), 4.), Some(false));
+    let mut filled = stroked(Tool::Circle, LineStyle::Double);
+    filled.style.as_mut().unwrap().filled = Some(true);
+    assert_eq!(line_style_of(&filled), LineStyle::Solid);
+}
+
+#[test]
+fn a_line_style_is_kept_in_projects_and_settings() {
+    let annotation = stroked(Tool::Line, LineStyle::FencelineSquare);
+    let json = serde_json::to_value(&annotation).unwrap();
+    assert_eq!(json["style"]["lineStyle"], "fencelineSquare");
+    let read: Annotation = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(read, annotation);
+    let mut newer = json;
+    newer["style"]["lineStyle"] = "rainbow".into();
+    let read: Annotation = serde_json::from_value(newer).unwrap();
+    assert_eq!(line_style_of(&read), LineStyle::Solid);
+
+    let settings = ToolSettings {
+        line_style: LineStyle::Road,
+        ..ToolSettings::default()
+    };
+    assert_eq!(
+        ToolSettings::from_map(&settings.to_map()).line_style,
+        LineStyle::Road
+    );
+}
+
+#[test]
+fn a_saved_style_brings_back_the_look_of_every_tool() {
+    let look = ToolSettings {
+        color: "#40D652".into(),
+        stroke_width: 15.,
+        line_style: LineStyle::Tracks,
+        arrow_style: ArrowStyle::Curved,
+        counter_size: 31.,
+        text_size: 48.,
+        text_style: TextStyle::Box,
+        callout_style: CalloutStyle::Cloud,
+        callout_size: 32.,
+        callout_filled: false,
+        shape_form: ShapeForm::Star,
+        redact_style: RedactStyle::SmoothBlur,
+        redact_level: 24.,
+        spotlight_shape: SpotlightShape::Ellipse,
+        spotlight_dim: 0.6,
+        counter_style: CounterStyle::Roman,
+        ..ToolSettings::default()
+    };
+    for tool in Tool::ALL {
+        if tool == Tool::Select {
+            continue;
+        }
+        let saved = SavedStyle::new("s".into(), "Mine".into(), tool, &look);
+        let mut section = Map::new();
+        assert!(edit_styles(&mut section, &StyleEdit::Add(saved.clone())));
+        let stored = styles_in(&section);
+        assert_eq!(stored, vec![saved]);
+
+        let applied = stored[0].applied_to(&ToolSettings::default());
+        assert_eq!(applied.tool, tool);
+        let make = |settings: &ToolSettings| {
+            new_annotation(tool, settings, (50., 50.), "a".into()).unwrap()
+        };
+        let mut wanted = make(&look);
+        if let Some(style) = wanted.style.as_mut() {
+            style.counter_start = make(&applied).style.unwrap().counter_start;
+        }
+        assert_eq!(make(&applied), wanted, "{tool:?}");
+
+        let read = settings_of(&wanted, &ToolSettings::default());
+        assert!(
+            SavedStyle::new(String::new(), String::new(), tool, &read).same_look(&stored[0]),
+            "{tool:?}"
+        );
+
+        let mut existing = make(&ToolSettings::default());
+        assert!(restyle(&mut existing, &applied), "{tool:?}");
+        assert!(!restyle(&mut existing, &applied), "{tool:?}");
+        let read = settings_of(&existing, &ToolSettings::default());
+        assert!(
+            SavedStyle::new(String::new(), String::new(), tool, &read).same_look(&stored[0]),
+            "{tool:?}"
+        );
+    }
+}
+
+#[test]
+fn a_style_leaves_the_settings_of_other_tools_alone() {
+    let look = ToolSettings {
+        color: "#40D652".into(),
+        text_size: 72.,
+        ..ToolSettings::default()
+    };
+    let saved = SavedStyle::new("s".into(), "Mine".into(), Tool::Text, &look);
+    let current = ToolSettings {
+        stroke_width: 25.,
+        line_style: LineStyle::Cloud,
+        ..ToolSettings::default()
+    };
+    let applied = saved.applied_to(&current);
+    assert_eq!(applied.text_size, 72.);
+    assert_eq!(applied.stroke_width, 25.);
+    assert_eq!(applied.line_style, LineStyle::Cloud);
+}
+
+#[test]
+fn editing_saved_styles_keeps_entries_this_version_cannot_read() {
+    let mut section = Map::new();
+    section.insert(
+        STYLES_KEY.into(),
+        serde_json::json!([{ "id": "x", "name": "Later", "tool": "laser", "look": {} }]),
+    );
+    let settings = ToolSettings::default();
+    for id in ["one", "two"] {
+        let style = SavedStyle::new(id.into(), id.into(), Tool::Arrow, &settings);
+        assert!(edit_styles(&mut section, &StyleEdit::Add(style)));
+    }
+    assert!(edit_styles(
+        &mut section,
+        &StyleEdit::Rename("one".into(), "Red arrow".into())
+    ));
+    assert!(edit_styles(&mut section, &StyleEdit::Remove("two".into())));
+    assert!(!edit_styles(&mut section, &StyleEdit::Remove("two".into())));
+    let names: Vec<String> = styles_in(&section)
+        .into_iter()
+        .map(|style| style.name)
+        .collect();
+    assert_eq!(names, ["Red arrow"]);
+    assert_eq!(section[STYLES_KEY].as_array().unwrap().len(), 2);
 }

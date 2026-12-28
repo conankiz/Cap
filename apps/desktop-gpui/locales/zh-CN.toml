@@ -5703,6 +5703,7 @@ counter_style = "计数器样式"
 dim = "暗度"
 filled = "填充"
 intensity = "强度"
+line_style = "线条样式"
 lock_canvas = "锁定画布"
 more_colors = "更多颜色"
 none = "选择工具或选中形状即可更改外观。"
@@ -5739,6 +5740,20 @@ spotlight = "聚光灯工具"
 text_tool = "文字工具"
 title = "图片编辑器工具"
 
+[screenshot_tools.line]
+cloud = "云线"
+dashed = "虚线 {number}"
+double = "双线"
+fenceline_circle = "围栏线（圆）"
+fenceline_square = "围栏线（方）"
+gas = "燃气"
+hot_water = "热水"
+insulation = "保温层"
+road = "道路"
+solid = "实线"
+tracks = "铁轨"
+zig_zag = "锯齿线"
+
 [screenshot_tools.redact]
 black_out = "涂黑"
 pixelate = "像素化"
@@ -5769,6 +5784,14 @@ triangle = "三角形"
 ellipse = "椭圆"
 rectangle = "矩形"
 rounded_rectangle = "圆角矩形"
+
+[screenshot_tools.styles]
+add = "添加样式"
+default_name = "{tool} {number}"
+empty = "设置颜色、大小和线条，然后点击“添加样式”即可再次使用。"
+rename = "重命名"
+title = "我的样式"
+tooltip = "使用已保存的样式"
 
 [screenshot_tools.text_styles]
 boxed = "方框"

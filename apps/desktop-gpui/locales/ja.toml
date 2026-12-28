@@ -5703,6 +5703,7 @@ counter_style = "カウンターのスタイル"
 dim = "暗さ"
 filled = "塗りつぶし"
 intensity = "強さ"
+line_style = "線の種類"
 lock_canvas = "キャンバスをロック"
 more_colors = "その他の色"
 none = "ツールを選ぶか、図形を選択して見た目を変更します。"
@@ -5739,6 +5740,20 @@ spotlight = "スポットライトツール"
 text_tool = "テキストツール"
 title = "画像エディタのツール"
 
+[screenshot_tools.line]
+cloud = "雲形"
+dashed = "破線 {number}"
+double = "二重線"
+fenceline_circle = "柵（丸）"
+fenceline_square = "柵（四角）"
+gas = "ガス"
+hot_water = "給湯"
+insulation = "断熱材"
+road = "道路"
+solid = "実線"
+tracks = "線路"
+zig_zag = "ジグザグ"
+
 [screenshot_tools.redact]
 black_out = "黒塗り"
 pixelate = "モザイク"
@@ -5769,6 +5784,14 @@ triangle = "三角形"
 ellipse = "楕円"
 rectangle = "四角形"
 rounded_rectangle = "角丸四角形"
+
+[screenshot_tools.styles]
+add = "スタイルを追加"
+default_name = "{tool} {number}"
+empty = "色、サイズ、線を設定して「スタイルを追加」をクリックすると、次回も使えます。"
+rename = "名前を変更"
+title = "マイスタイル"
+tooltip = "保存したスタイルを使う"
 
 [screenshot_tools.text_styles]
 boxed = "ボックス"

@@ -5,7 +5,10 @@ use std::sync::{Arc, Mutex};
 use cap_project::{Annotation, AnnotationKind, CalloutStyle, ShapeForm};
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::{Cmd, Op, Rgba, contrast, ellipse_path, is_kind, polygon_path, rounded_rect_path};
+use super::{
+    Cmd, Op, Rgba, contrast, ellipse_path, is_kind, line_ops, line_style_of, polygon_path,
+    rounded_rect_path,
+};
 use crate::screenshot_annotations::{Rect, TEXT_FONT, normalized_rect, parse_css_rgba};
 
 pub const CALLOUT_SIZES: [f64; 6] = [14., 18., 24., 32., 44., 64.];
@@ -563,7 +566,7 @@ fn star_points(points: usize, inner: f64) -> Vec<(f64, f64)> {
         .collect()
 }
 
-pub fn form_ops(annotation: &Annotation) -> Vec<Op> {
+pub fn form_ops(annotation: &Annotation, unit: f64) -> Vec<Op> {
     let Some(color) = parse_css_rgba(&annotation.stroke_color, annotation.opacity) else {
         return Vec::new();
     };
@@ -571,20 +574,25 @@ pub fn form_ops(annotation: &Annotation) -> Vec<Op> {
     if is_filled(annotation) {
         vec![Op::Fill { path, color }]
     } else if annotation.stroke_width > 0. {
-        vec![Op::Stroke {
+        line_ops(
             path,
+            line_style_of(annotation),
             color,
-            width: annotation.stroke_width,
-            round: false,
-        }]
+            annotation.stroke_width,
+            false,
+            unit,
+        )
     } else {
         Vec::new()
     }
 }
 
-/// `path` as one closed run of straight pieces.
 fn flattened(path: &[Cmd]) -> Vec<(f64, f64)> {
-    const STEPS: u32 = 10;
+    flatten(path, 10)
+}
+
+/// `path` as one run of straight pieces, `steps` to a curve.
+pub(super) fn flatten(path: &[Cmd], steps: u32) -> Vec<(f64, f64)> {
     let mut at = (0., 0.);
     let mut points = Vec::new();
     for cmd in path {
@@ -594,15 +602,15 @@ fn flattened(path: &[Cmd]) -> Vec<(f64, f64)> {
                 points.push(at);
             }
             Cmd::Quad(cx, cy, x, y) => {
-                for step in 1..=STEPS {
-                    let t = f64::from(step) / f64::from(STEPS);
+                for step in 1..=steps {
+                    let t = f64::from(step) / f64::from(steps);
                     points.push(super::quad_point(at, (cx, cy), (x, y), t));
                 }
                 at = (x, y);
             }
             Cmd::Cubic(ax, ay, bx, by, x, y) => {
-                for step in 1..=STEPS {
-                    let t = f64::from(step) / f64::from(STEPS);
+                for step in 1..=steps {
+                    let t = f64::from(step) / f64::from(steps);
                     let u = 1. - t;
                     let blend = |p0: f64, p1: f64, p2: f64, p3: f64| {
                         u * u * u * p0 + 3. * u * u * t * p1 + 3. * u * t * t * p2 + t * t * t * p3

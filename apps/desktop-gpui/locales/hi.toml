@@ -5703,6 +5703,7 @@ counter_style = "काउंटर शैली"
 dim = "मंद"
 filled = "भरा हुआ"
 intensity = "तीव्रता"
+line_style = "रेखा शैली"
 lock_canvas = "कैनवस लॉक करें"
 more_colors = "और रंग"
 none = "रूप बदलने के लिए कोई टूल चुनें या कोई आकार चुनें।"
@@ -5739,6 +5740,20 @@ spotlight = "स्पॉटलाइट टूल"
 text_tool = "टेक्स्ट टूल"
 title = "इमेज एडिटर टूल"
 
+[screenshot_tools.line]
+cloud = "बादल"
+dashed = "डैश {number}"
+double = "दोहरी रेखा"
+fenceline_circle = "बाड़, गोले"
+fenceline_square = "बाड़, वर्ग"
+gas = "गैस"
+hot_water = "गर्म पानी"
+insulation = "इन्सुलेशन"
+road = "सड़क"
+solid = "ठोस"
+tracks = "रेल पटरी"
+zig_zag = "ज़िगज़ैग"
+
 [screenshot_tools.redact]
 black_out = "काला करें"
 pixelate = "पिक्सलेट"
@@ -5769,6 +5784,14 @@ triangle = "त्रिभुज"
 ellipse = "दीर्घवृत्त"
 rectangle = "आयत"
 rounded_rectangle = "गोल कोनों वाला आयत"
+
+[screenshot_tools.styles]
+add = "शैली जोड़ें"
+default_name = "{tool} {number}"
+empty = "रंग, आकार और रेखा चुनें, फिर उन्हें दोबारा इस्तेमाल करने के लिए \"शैली जोड़ें\" पर क्लिक करें।"
+rename = "नाम बदलें"
+title = "मेरी शैलियाँ"
+tooltip = "सहेजी गई शैली इस्तेमाल करें"
 
 [screenshot_tools.text_styles]
 boxed = "बॉक्स"

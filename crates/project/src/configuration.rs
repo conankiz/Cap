@@ -3603,7 +3603,7 @@ impl fmt::Display for AnnotationValidationError {
 
 impl std::error::Error for AnnotationValidationError {}
 
-#[derive(Type, Serialize, Deserialize, Clone, Debug)]
+#[derive(Type, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Annotation {
     pub id: String,
@@ -3655,6 +3655,28 @@ pub enum CalloutStyle {
     Square,
     Ellipse,
     Cloud,
+}
+
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LineStyle {
+    Solid,
+    Dashed1,
+    Dashed2,
+    Dashed3,
+    Dashed4,
+    Dashed5,
+    Dashed6,
+    Cloud,
+    FencelineCircle,
+    FencelineSquare,
+    Gas,
+    HotWater,
+    ZigZag,
+    Insulation,
+    Double,
+    Tracks,
+    Road,
 }
 
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -3727,6 +3749,12 @@ pub struct AnnotationStyle {
         deserialize_with = "lenient_option"
     )]
     pub kind: Option<AnnotationKind>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_option"
+    )]
+    pub line_style: Option<LineStyle>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

@@ -5703,6 +5703,7 @@ counter_style = "Zählerstil"
 dim = "Abdunkeln"
 filled = "Gefüllt"
 intensity = "Stärke"
+line_style = "Linienart"
 lock_canvas = "Leinwand sperren"
 more_colors = "Weitere Farben"
 none = "Wählen Sie ein Werkzeug oder eine Form, um ihr Aussehen zu ändern."
@@ -5739,6 +5740,20 @@ spotlight = "Spotlight-Werkzeug"
 text_tool = "Text-Werkzeug"
 title = "Werkzeuge im Bildeditor"
 
+[screenshot_tools.line]
+cloud = "Wolke"
+dashed = "Gestrichelt {number}"
+double = "Doppellinie"
+fenceline_circle = "Zaun mit Kreisen"
+fenceline_square = "Zaun mit Quadraten"
+gas = "Gas"
+hot_water = "Warmwasser"
+insulation = "Dämmung"
+road = "Straße"
+solid = "Durchgezogen"
+tracks = "Gleise"
+zig_zag = "Zickzack"
+
 [screenshot_tools.redact]
 black_out = "Schwärzen"
 pixelate = "Verpixeln"
@@ -5769,6 +5784,14 @@ triangle = "Dreieck"
 ellipse = "Ellipse"
 rectangle = "Rechteck"
 rounded_rectangle = "Abgerundetes Rechteck"
+
+[screenshot_tools.styles]
+add = "Stil hinzufügen"
+default_name = "{tool} {number}"
+empty = "Farbe, Größe und Linie einstellen und auf „Stil hinzufügen“ klicken, um sie wiederzuverwenden."
+rename = "Umbenennen"
+title = "Meine Stile"
+tooltip = "Gespeicherten Stil verwenden"
 
 [screenshot_tools.text_styles]
 boxed = "Box"
