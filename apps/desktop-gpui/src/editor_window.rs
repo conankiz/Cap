@@ -7032,14 +7032,12 @@ impl EditorWindow {
             edits::reorder_overlay_row(&mut self.project, &available, &moved, above)
         } else {
             rows.get(reorder.target_index).is_some_and(|target| {
-                self.project.timeline.as_mut().is_some_and(|timeline| {
-                    edits::reorder_track_lane(
-                        timeline,
-                        reorder.source.kind,
-                        reorder.source.lane,
-                        target.lane,
-                    )
-                })
+                edits::reorder_base_lane(
+                    &mut self.project,
+                    reorder.source.kind,
+                    reorder.source.lane,
+                    target.lane,
+                )
             })
         };
         if changed {
@@ -9283,6 +9281,9 @@ impl EditorWindow {
             self.split_held(targets, time, window, cx);
             return;
         }
+        if self.refuse_locked_clip(window, cx) {
+            return;
+        }
         if self.edit(
             |timeline| edits::split_clip_segment(timeline, time, None),
             window,
@@ -11356,8 +11357,11 @@ impl EditorWindow {
         let lane = if segments
             .iter()
             .any(|segment| segment.track == lane && segment.end > start && segment.start < end)
+            || self.track_locked(TrackKind::Audio, lane)
         {
-            edits::free_lane(segments, start, end)
+            edits::free_lane_beside(segments, start, end, |lane| {
+                self.track_locked(TrackKind::Audio, lane)
+            })
         } else {
             lane
         };
@@ -11997,6 +12001,9 @@ impl EditorWindow {
         cx: &mut Context<Self>,
     ) {
         self.clip_speed = None;
+        if self.refuse_locked_clip(window, cx) {
+            return;
+        }
         let time = self.split_time();
         if self.edit(
             |timeline| edits::split_clip_segment(timeline, time, Some(index)),
@@ -15236,6 +15243,7 @@ impl EditorWindow {
             // caption/keyboard delete themselves, the multi-lane tracks delete
             // one lane, and zoom/3D/scene offer "Clear all" once they have
             // segments. The clip row has none.
+            let clip_locked = kind == TrackKind::Clip && self.row_locked(*row);
             let delete_label = match kind {
                 _ if self.row_locked(*row) => None,
                 TrackKind::Clip => None,
@@ -15265,7 +15273,8 @@ impl EditorWindow {
                     // siblings); the zoom and 3D tracks read it to decide
                     // whether to draw their new-segment ghost.
                     .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                        this.set_hovered_track(hovered.then_some(kind), window, cx);
+                        let open = *hovered && !this.row_locked(track_row);
+                        this.set_hovered_track(open.then_some(kind), window, cx);
                         if !*hovered
                             && this.hovered_segment.is_some_and(|(kind, lane, _)| {
                                 this.timeline
@@ -15391,6 +15400,7 @@ impl EditorWindow {
                     // session-dismiss X, shown while cursor data exists.
                     .children(
                         (kind == TrackKind::Clip
+                            && !clip_locked
                             && !ui.split_mode
                             && !ui.marker_mode
                             && !self
@@ -15400,6 +15410,7 @@ impl EditorWindow {
                     )
                     .children(
                         (kind == TrackKind::Clip
+                            && !clip_locked
                             && !ui.split_mode
                             && !ui.marker_mode
                             && !ui.dragging)
@@ -17087,6 +17098,10 @@ mod tests {
             editor.canvas_selection = Some(CanvasSelection::Display);
             editor.canvas_drag = Some(CanvasDrag {
                 element: CanvasSelection::Display,
+                video: crate::editor_canvas::VideoAtRest {
+                    zoom_shift: (0., 0.),
+                    scale: 1.,
+                },
                 start: rect,
                 targets: SnapTargets::default(),
                 down: point(px(100.), px(100.)),
@@ -17099,9 +17114,6 @@ mod tests {
                     camera_manual: None,
                     camera_x: editor.project.camera.position.x.clone(),
                     camera_y: editor.project.camera.position.y.clone(),
-                    max_width: 1000.,
-                    padding_scale: 1.,
-                    even: None,
                     caption_size: 0,
                 }),
             });
@@ -20523,6 +20535,24 @@ mod tests {
                 assert!(!editor.row_locked(row));
                 editor.set_selection(Some(Selection::single(TrackKind::Text, 1)), cx);
                 assert!(editor.selection.is_some());
+
+                let clips = TrackRow {
+                    kind: TrackKind::Clip,
+                    lane: 0,
+                };
+                editor.set_selection(Some(Selection::single(TrackKind::Clip, 0)), cx);
+                editor.toggle_row_lock(clips, window, cx);
+                assert!(editor.selection.is_none());
+                editor.playhead = 2.;
+                editor.split_at_playhead(window, cx);
+                assert_eq!(editor.project.timeline.as_ref().unwrap().segments.len(), 2);
+                assert!(editor.notice.is_some());
+                editor.set_selection(Some(Selection::single(TrackKind::Zoom, 0)), cx);
+                assert!(editor.selection.is_some(), "other tracks stay free");
+                editor.toggle_row_lock(clips, window, cx);
+                editor.set_selection(None, cx);
+                editor.split_at_playhead(window, cx);
+                assert_eq!(editor.project.timeline.as_ref().unwrap().segments.len(), 3);
 
                 editor.toggle_row_lock(row, window, cx);
                 editor.edit(

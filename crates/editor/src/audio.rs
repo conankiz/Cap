@@ -2434,6 +2434,7 @@ fn audio_project_key(project: &ProjectConfiguration) -> Option<Vec<u8>> {
         overlay_order_with_shapes: _,
         overlay_rows: _,
         locked_tracks: _,
+        locked_base_tracks: _,
         captions: _,
         keyboard: _,
         clips,

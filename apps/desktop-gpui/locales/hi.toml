@@ -2778,7 +2778,7 @@ volume = "वॉल्यूम"
 
 [editor.sidebar.layout]
 background_blur = "बैकग्राउंड ब्लर"
-custom_position = "कस्टम स्क्रीन पोज़िशन (कैनवास पर ड्रैग की गई)"
+custom_position = "कस्टम स्क्रीन पोज़िशन और आकार (कैनवास पर ड्रैग किया गया)"
 motion_blur = "मोशन ब्लर"
 padding = "पैडिंग"
 padding_style = "पैडिंग शैली"
@@ -3502,6 +3502,7 @@ voice_eq = "वॉइस EQ"
 [editor.timeline.track]
 hide = "ट्रैक छिपाएँ"
 lock = "ट्रैक लॉक करें"
+locked = "यह ट्रैक लॉक है। बदलाव करने के लिए इसे अनलॉक करें।"
 numbered = "ट्रैक {number}"
 show = "ट्रैक दिखाएँ"
 unlock = "ट्रैक अनलॉक करें"

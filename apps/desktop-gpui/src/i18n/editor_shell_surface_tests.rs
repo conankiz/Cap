@@ -1165,6 +1165,10 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         (tr::editor::timeline::tracks_shorter(), "Shorter tracks"),
         (tr::editor::timeline::track::hide(), "Hide track"),
         (tr::editor::timeline::track::lock(), "Lock track"),
+        (
+            tr::editor::timeline::track::locked(),
+            "This track is locked. Unlock it to make changes.",
+        ),
         (tr::editor::timeline::track::show(), "Show track"),
         (tr::editor::timeline::track::unlock(), "Unlock track"),
         (tr::editor::window::canvas::center(), "Center canvas"),

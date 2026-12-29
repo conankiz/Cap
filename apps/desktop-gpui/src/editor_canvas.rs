@@ -663,17 +663,22 @@ pub struct CanvasResize {
     pub camera_manual: Option<XY<f64>>,
     pub camera_x: CameraXPosition,
     pub camera_y: CameraYPosition,
-    pub max_width: f64,
-    pub padding_scale: f64,
-    /// Set when the display pads evenly, which the proportional
-    /// `max_width` / `padding_scale` model cannot express.
-    pub even: Option<EvenResize>,
     /// The caption font size when a caption resize began.
     pub caption_size: u32,
 }
 
+/// What the video's box on the canvas has to be corrected by before it is
+/// written to the project.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VideoAtRest {
+    /// How far a zoom shifts the middle of the video at this moment.
+    pub zoom_shift: (f64, f64),
+    pub scale: f64,
+}
+
 pub struct CanvasDrag {
     pub element: CanvasSelection,
+    pub video: VideoAtRest,
     /// The rect the press started from, normalised.
     pub start: NormRect,
     pub targets: SnapTargets,
@@ -713,6 +718,7 @@ impl EditorWindow {
 
     pub(crate) fn show_display(&self) -> bool {
         self.canvas_overlay_visible()
+            && !self.track_locked(TrackKind::Clip, 0)
             && !self.pane_scene()
             && !matches!(
                 self.scene_mode_at(self.preview_or_playhead()),
@@ -742,7 +748,10 @@ impl EditorWindow {
     }
 
     fn show_camera(&self) -> bool {
-        self.canvas_overlay_visible() && !self.pane_scene() && self.camera_rect().is_some()
+        self.canvas_overlay_visible()
+            && !self.track_locked(TrackKind::Clip, 0)
+            && !self.pane_scene()
+            && self.camera_rect().is_some()
     }
 
     fn caption_rect(&self) -> Option<NormRect> {
@@ -755,11 +764,10 @@ impl EditorWindow {
         self.canvas_overlay_visible() && self.caption_rect().is_some()
     }
 
-    /// `displayDraggable()` (`:249`): the rendered display rect is
-    /// zoom-transformed while a zoom segment is active, but a drag writes
-    /// base-layout config, so it is locked rather than mismatched.
+    /// A zoom on a filled canvas slides the video to keep the canvas covered,
+    /// so there a drag could not follow the pointer.
     pub(crate) fn display_draggable(&self) -> bool {
-        self.active_zoom_index().is_none()
+        self.active_zoom_index().is_none() || !self.canvas_filled()
     }
 
     fn camera_resizable(&self) -> bool {
@@ -888,13 +896,34 @@ impl EditorWindow {
         self.player_frame_rect.get().map(|player| player.frame)
     }
 
-    fn begin_canvas_move(
-        &mut self,
-        element: CanvasSelection,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn video_at_rest(&self) -> VideoAtRest {
+        let project = self.project.style_at(self.preview_or_playhead());
+        let zoom_shift = self
+            .active_zoom_index()
+            .and_then(|_| Some((self.display_rect()?, self.canvas_render_options()?)))
+            .map_or((0., 0.), |(rect, options)| {
+                let resting =
+                    cap_rendering::ProjectUniforms::resting_display_center(&options, &project);
+                (
+                    rect.x + rect.w / 2. - resting.x,
+                    rect.y + rect.h / 2. - resting.y,
+                )
+            });
+        VideoAtRest {
+            zoom_shift,
+            scale: project.display_scale(),
+        }
+    }
+
+    /// Whether the clip track holds the timeline's selection, which puts the
+    /// video's own handles on the canvas.
+    fn clip_selected(&self) -> bool {
+        self.selection
+            .as_ref()
+            .is_some_and(|selection| selection.track == TrackKind::Clip)
+    }
+
+    fn select_on_canvas(&mut self, element: CanvasSelection, cx: &mut Context<Self>) {
         if let Some((kind, index)) = element.timeline_selection() {
             self.canvas_selection = Some(element);
             self.set_selection(
@@ -902,11 +931,22 @@ impl EditorWindow {
                 cx,
             );
         } else if self.canvas_selection != Some(element) {
-            if self.selected_style_index().is_none() {
+            let keeps_clip = element == CanvasSelection::Display && self.clip_selected();
+            if self.selected_style_index().is_none() && !keeps_clip {
                 self.set_selection(None, cx);
             }
             self.canvas_selection = Some(element);
         }
+    }
+
+    fn begin_canvas_move(
+        &mut self,
+        element: CanvasSelection,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_on_canvas(element, cx);
         let draggable = match element {
             CanvasSelection::Display => self.display_draggable(),
             CanvasSelection::Camera
@@ -927,6 +967,7 @@ impl EditorWindow {
         self.history.pause();
         self.canvas_drag = Some(CanvasDrag {
             element,
+            video: self.video_at_rest(),
             start: rect,
             targets: self.canvas_snap_targets(element),
             down: event.position,
@@ -947,7 +988,7 @@ impl EditorWindow {
         cx: &mut Context<Self>,
     ) {
         let resizable = match element {
-            CanvasSelection::Display => self.display_draggable() && !self.canvas_filled(),
+            CanvasSelection::Display => self.display_draggable(),
             CanvasSelection::Camera => self.camera_resizable(),
             CanvasSelection::Mask(_)
             | CanvasSelection::Text(_)
@@ -958,18 +999,7 @@ impl EditorWindow {
         if !resizable {
             return;
         }
-        if let Some((kind, index)) = element.timeline_selection() {
-            self.canvas_selection = Some(element);
-            self.set_selection(
-                Some(crate::editor_edits::Selection::single(kind, index)),
-                cx,
-            );
-        } else if self.canvas_selection != Some(element) {
-            if self.selected_style_index().is_none() {
-                self.set_selection(None, cx);
-            }
-            self.canvas_selection = Some(element);
-        }
+        self.select_on_canvas(element, cx);
         let Some(rect) = self.element_rect(element) else {
             return;
         };
@@ -980,31 +1010,12 @@ impl EditorWindow {
             .project
             .style_at(self.preview_or_playhead())
             .into_owned();
-        let (max_width, padding_scale) =
-            display_resize_scales(rect, &layout, effective.aspect_ratio.is_some());
-        // A style segment's padding is laid out inside the base project's
-        // canvas, which keeps its size while the segment's padding changes.
-        let fixed_canvas = self
-            .canvas_style_target(crate::editor_sidebar::StyleGroup::Background)
-            .is_some();
-        let even =
-            (effective.background.padding_mode == cap_project::PaddingMode::Even).then(|| {
-                EvenResize::new(
-                    rect,
-                    &layout,
-                    effective.aspect_ratio.is_some(),
-                    fixed_canvas,
-                    cap_rendering::frame_chrome::chrome_insets(
-                        cap_project::FrameConfiguration::active_style(
-                            effective.background.frame.as_ref(),
-                        ),
-                    ),
-                )
-            });
+        let video = self.video_at_rest();
         self.canvas_mouse_up(window, cx);
         self.history.pause();
         self.canvas_drag = Some(CanvasDrag {
             element,
+            video,
             start: rect,
             targets: self.canvas_snap_targets(element),
             down: event.position,
@@ -1017,9 +1028,6 @@ impl EditorWindow {
                 camera_manual: effective.camera.manual_position,
                 camera_x: effective.camera.position.x.clone(),
                 camera_y: effective.camera.position.y.clone(),
-                max_width,
-                padding_scale,
-                even,
                 caption_size: self
                     .project
                     .captions
@@ -1070,6 +1078,7 @@ impl EditorWindow {
         let start = drag.start;
         let targets = drag.targets.clone();
         let element = drag.element;
+        let video = drag.video;
         let resize = drag.resize.as_ref().map(|resize| {
             (
                 resize.dir_x,
@@ -1079,9 +1088,6 @@ impl EditorWindow {
                 resize.camera_manual,
                 resize.camera_x.clone(),
                 resize.camera_y.clone(),
-                resize.max_width,
-                resize.padding_scale,
-                resize.even,
                 resize.caption_size,
             )
         });
@@ -1097,40 +1103,27 @@ impl EditorWindow {
             camera_manual,
             camera_x,
             camera_y,
-            max_width,
-            padding_scale,
-            even,
             caption_size,
         )) = resize
         {
             match element {
                 CanvasSelection::Display => {
-                    let (rect, padding, guides) = display_resize_rect(
+                    let (rect, factor, guides) = display_resize_rect(
                         start,
                         size,
                         delta,
                         (dir_x, dir_y),
                         &targets,
                         shift,
-                        DisplayResize {
-                            max_width,
-                            padding_scale,
-                            even,
-                        },
+                        (video.scale, self.canvas_filled()),
                     );
                     self.snap_guides = guides;
                     self.canvas_drag_rect = Some(rect);
-                    self.write_canvas_style(
-                        crate::editor_sidebar::StyleGroup::Background,
-                        |project| {
-                            if (project.background.padding - padding).abs() <= 1e-6 {
-                                return false;
-                            }
-                            project.background.padding = padding;
-                            true
-                        },
-                        cx,
+                    let center = XY::new(
+                        start.x + start.w / 2. - video.zoom_shift.0 * factor,
+                        start.y + start.h / 2. - video.zoom_shift.1 * factor,
                     );
+                    self.write_display_placement(center, Some(video.scale * factor), cx);
                 }
                 CanvasSelection::Camera => {
                     let (rect, size_pct, guides) = camera_resize_rect(
@@ -1249,7 +1242,11 @@ impl EditorWindow {
         match element {
             CanvasSelection::Display => {
                 self.canvas_drag_rect = Some(optimistic);
-                self.write_display_position(center, cx);
+                self.write_display_placement(
+                    XY::new(center.x - video.zoom_shift.0, center.y - video.zoom_shift.1),
+                    None,
+                    cx,
+                );
             }
             CanvasSelection::Camera => {
                 self.canvas_drag_camera_rect = Some(optimistic);
@@ -1386,6 +1383,7 @@ impl EditorWindow {
                 caption_nudge_center(rect, size, direction, shift)
             }
         };
+        let video = self.video_at_rest();
         let optimistic = NormRect {
             x: center.x - rect.w / 2.,
             y: center.y - rect.h / 2.,
@@ -1394,7 +1392,11 @@ impl EditorWindow {
         match selected {
             CanvasSelection::Display => {
                 self.canvas_drag_rect = Some(optimistic);
-                self.write_display_position(center, cx);
+                self.write_display_placement(
+                    XY::new(center.x - video.zoom_shift.0, center.y - video.zoom_shift.1),
+                    None,
+                    cx,
+                );
             }
             CanvasSelection::Camera => {
                 self.canvas_drag_camera_rect = Some(optimistic);
@@ -1417,19 +1419,27 @@ impl EditorWindow {
         self.project.canvas_size.is_some_and(|canvas| canvas.fill)
     }
 
-    /// On a filled canvas moving the recording is how the part to show is
-    /// chosen, so blurs and shapes drawn over it move along.
-    fn write_display_position(&mut self, center: XY<f64>, cx: &mut Context<Self>) {
-        let options = (self.canvas_filled()
-            && self
-                .canvas_style_target(crate::editor_sidebar::StyleGroup::Background)
-                .is_none())
-        .then(|| self.canvas_render_options())
-        .flatten();
+    /// Blurs and shapes drawn over the recording move along with it, so what
+    /// they hide stays hidden.
+    fn write_display_placement(
+        &mut self,
+        center: XY<f64>,
+        scale: Option<f64>,
+        cx: &mut Context<Self>,
+    ) {
+        let center = XY::new(clamp(center.x, 0., 1.), clamp(center.y, 0., 1.));
+        let options = self
+            .canvas_style_target(crate::editor_sidebar::StyleGroup::Background)
+            .is_none()
+            .then(|| self.canvas_render_options())
+            .flatten();
         self.write_canvas_style(
             crate::editor_sidebar::StyleGroup::Background,
             |project| {
-                if project.background.display_position == Some(center) {
+                let background = &project.background;
+                if background.display_position == Some(center)
+                    && scale.is_none_or(|scale| background.display_scale == Some(scale))
+                {
                     return false;
                 }
                 let placed = |project: &cap_project::ProjectConfiguration| {
@@ -1439,8 +1449,11 @@ impl EditorWindow {
                 };
                 let before = placed(project);
                 project.background.display_position = Some(center);
+                if scale.is_some() {
+                    project.background.display_scale = scale;
+                }
                 if let (Some(before), Some(after)) = (before, placed(project)) {
-                    project.refit_shapes_and_masks(&before, &after);
+                    project.move_with_recording(&before, &after);
                 }
                 true
             },
@@ -1707,7 +1720,8 @@ impl EditorWindow {
             || (!self.player_panel_hovered
                 && self.canvas_drag.is_none()
                 && self.shape_drag.is_none()
-                && self.shape_tool.is_none())
+                && self.shape_tool.is_none()
+                && !self.clip_selected())
         {
             return None;
         }
@@ -1870,7 +1884,10 @@ impl EditorWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.theme;
-        let selected = self.canvas_selection == Some(element);
+        let selected = self.canvas_selection == Some(element)
+            || (element == CanvasSelection::Display
+                && self.canvas_selection.is_none()
+                && self.clip_selected());
         let hovered = self.hovered_canvas == Some(element)
             && !self.hovering_visible_shape()
             && self.shape_tool.is_none()
@@ -1883,7 +1900,7 @@ impl EditorWindow {
         let (draggable, resizable, locked_message) = match element {
             CanvasSelection::Display => (
                 self.display_draggable(),
-                self.display_draggable() && !self.canvas_filled(),
+                self.display_draggable(),
                 (!self.display_draggable()).then(tr::editor::canvas::screen_locked),
             ),
             CanvasSelection::Camera => (
@@ -2046,6 +2063,9 @@ impl EditorWindow {
                 } else {
                     height - 6.
                 };
+                // A box larger than the canvas keeps its handles in reach.
+                let hx = hx.clamp(-left, (canvas.0 - 12. - left).max(-left));
+                let hy = hy.clamp(-top, (canvas.1 - 12. - top).max(-top));
                 let handle_id = format!(
                     "{id}-{}{}",
                     if dir_x < 0 { "w" } else { "e" },
@@ -2254,142 +2274,8 @@ fn resolve_scale(
     (scale.max(0.05), guides)
 }
 
-fn display_resize_scales(rect: NormRect, layout: &FrameLayout, has_aspect: bool) -> (f64, f64) {
-    let width = f64::from(layout.output_size[0]).max(1.);
-    let height = f64::from(layout.output_size[1]).max(1.);
-    let content_aspect = (rect.w * width) / (rect.h * height).max(1e-6);
-    let frame_aspect = width / height;
-    let max_width = 1f64.min(content_aspect / frame_aspect);
-    let k = if !has_aspect {
-        1.
-    } else if content_aspect <= frame_aspect {
-        content_aspect.max(1.)
-    } else {
-        (1. / content_aspect).max(1.)
-    };
-    (max_width, (2. * k * 0.4) / 100.)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EvenResize {
-    output: (f64, f64),
-    /// Recording aspect in output pixels; padding is laid out around it.
-    content_aspect: f64,
-    fixed_aspect: bool,
-    fixed_canvas: bool,
-    /// The dragged card (frame included) as a share of the padding box it is
-    /// fitted into: (1, 1) without a frame.
-    card_in_box: (f64, f64),
-}
-
-impl EvenResize {
-    fn new(
-        rect: NormRect,
-        layout: &FrameLayout,
-        fixed_aspect: bool,
-        fixed_canvas: bool,
-        insets: cap_rendering::frame_chrome::ChromeInsets,
-    ) -> Self {
-        let output = (
-            f64::from(layout.output_size[0]).max(1.),
-            f64::from(layout.output_size[1]).max(1.),
-        );
-        let card = ((rect.w * output.0).max(1e-6), (rect.h * output.1).max(1e-6));
-        Self::from_card(output, card, fixed_aspect, fixed_canvas, insets)
-    }
-
-    /// The renderer pads the recording, then fits the framed card inside that
-    /// box, so recover the recording's aspect and the box from the card and
-    /// the frame's insets (fractions of the recording height).
-    fn from_card(
-        output: (f64, f64),
-        card: (f64, f64),
-        fixed_aspect: bool,
-        fixed_canvas: bool,
-        insets: cap_rendering::frame_chrome::ChromeInsets,
-    ) -> Self {
-        let content_height = card.1 / (1. + insets.top + insets.bottom);
-        let content_aspect = (card.0 / content_height - insets.left - insets.right).max(1e-6);
-        let box_size = if card.0 / card.1 >= content_aspect {
-            (card.0, card.0 / content_aspect)
-        } else {
-            (card.1 * content_aspect, card.1)
-        };
-        Self {
-            output,
-            content_aspect,
-            fixed_aspect,
-            fixed_canvas,
-            card_in_box: (card.0 / box_size.0, card.1 / box_size.1),
-        }
-    }
-
-    /// Padding (0..100) that makes the display `width` of the frame wide.
-    fn padding_for_width(self, width: f64) -> f64 {
-        let (output_w, output_h) = self.output;
-        let aspect = self.content_aspect;
-        let ratio = if self.fixed_aspect {
-            // The canvas stays put: the display fits a box inset by a share
-            // of the canvas's shorter side, so solve for that inset.
-            let from_width = (output_w - width * output_w) / 2.;
-            let from_height = (output_h - width * output_w / aspect) / 2.;
-            let inset = (from_width.min(from_height) / output_w.min(output_h)).clamp(0., 0.4999);
-            inset / (1. - 2. * inset)
-        } else if self.fixed_canvas {
-            // The padded screen (content height 1) is fitted into the
-            // unchanged canvas; solve each axis's fit for the content height
-            // in pixels and keep the one that binds.
-            let shorter = aspect.min(1.);
-            let height = (width * output_w / aspect).max(1e-6);
-            let from_width = (output_w / height - aspect) / (2. * shorter);
-            let from_height = (output_h / height - 1.) / (2. * shorter);
-            from_width.min(from_height)
-        } else {
-            // The canvas grows around the display by `ratio` times its
-            // shorter side on every edge.
-            let shorter_over_width = aspect.recip().min(1.);
-            (1. / width.max(1e-6) - 1.) / (2. * shorter_over_width)
-        };
-        clamp(ratio * 100., 0., 100.)
-    }
-
-    /// Display size as fractions of the frame at `padding`.
-    fn size_at(self, padding: f64) -> (f64, f64) {
-        let ratio = padding / 100.;
-        let aspect = self.content_aspect;
-        if self.fixed_aspect {
-            let (output_w, output_h) = self.output;
-            let inset = output_w.min(output_h) * ratio / (1. + 2. * ratio);
-            let available = (
-                (output_w - 2. * inset).max(1.),
-                (output_h - 2. * inset).max(1.),
-            );
-            let (width, height) = if aspect <= available.0 / available.1 {
-                (available.1 * aspect, available.1)
-            } else {
-                (available.0, available.0 / aspect)
-            };
-            (width / output_w, height / output_h)
-        } else if self.fixed_canvas {
-            let (output_w, output_h) = self.output;
-            let margin = 2. * ratio * aspect.min(1.);
-            let height = (output_w / (aspect + margin)).min(output_h / (1. + margin));
-            (aspect * height / output_w, height / output_h)
-        } else {
-            (
-                1. / (1. + 2. * ratio * aspect.recip().min(1.)),
-                1. / (1. + 2. * ratio * aspect.min(1.)),
-            )
-        }
-    }
-}
-
-struct DisplayResize {
-    max_width: f64,
-    padding_scale: f64,
-    even: Option<EvenResize>,
-}
-
+/// Resizes the video about its middle. Returns the box, how many times larger
+/// it became, and the guides.
 fn display_resize_rect(
     start: NormRect,
     canvas: (f64, f64),
@@ -2397,48 +2283,33 @@ fn display_resize_rect(
     direction: (i8, i8),
     targets: &SnapTargets,
     shift: bool,
-    resize: DisplayResize,
+    (scale, filled): (f64, bool),
 ) -> (NormRect, f64, Vec<SnapGuide>) {
-    let DisplayResize {
-        max_width,
-        padding_scale,
-        even,
-    } = resize;
     let anchor = (start.x + start.w / 2., start.y + start.h / 2.);
-    let (scale, guides) = resolve_scale(start, canvas, delta, direction, anchor, targets, shift);
-    let target_width = (start.w * scale).max(1e-6);
-    if let Some(even) = even {
-        let padding = even.padding_for_width(target_width / even.card_in_box.0);
-        let (w, h) = even.size_at(padding);
-        let (w, h) = (w * even.card_in_box.0, h * even.card_in_box.1);
-        return (
-            NormRect {
-                x: clamp(anchor.0 - w / 2., 0., (1. - w).max(0.)),
-                y: clamp(anchor.1 - h / 2., 0., (1. - h).max(0.)),
-                w,
-                h,
-            },
-            padding,
-            guides,
-        );
-    }
-    let padding = clamp(
-        (max_width / target_width - 1.) / padding_scale.max(1e-9),
-        0.,
-        100.,
-    );
-    let new_width = max_width / (1. + padding_scale * padding);
-    let applied = new_width / start.w;
-    let w = start.w * applied;
-    let h = start.h * applied;
+    let (factor, guides) = resolve_scale(start, canvas, delta, direction, anchor, targets, shift);
+    let least = if filled {
+        1.
+    } else {
+        cap_project::MIN_DISPLAY_SCALE
+    };
+    let factor = clamp(scale * factor, least, cap_project::MAX_DISPLAY_SCALE) / scale;
+    let (w, h) = (start.w * factor, start.h * factor);
+    let axis = |middle: f64, side: f64| {
+        let at = middle - side / 2.;
+        if filled {
+            clamp(at, (1. - side).min(0.), 0.)
+        } else {
+            at
+        }
+    };
     (
         NormRect {
-            x: clamp(anchor.0 - w / 2., 0., (1. - w).max(0.)),
-            y: clamp(anchor.1 - h / 2., 0., (1. - h).max(0.)),
+            x: axis(anchor.0, w),
+            y: axis(anchor.1, h),
             w,
             h,
         },
-        padding,
+        factor,
         guides,
     )
 }
@@ -2524,71 +2395,33 @@ mod tests {
         }
     }
 
-    fn even_resize(
-        output: (f64, f64),
-        aspect: f64,
-        fixed_aspect: bool,
-        fixed_canvas: bool,
-    ) -> EvenResize {
-        EvenResize {
-            output,
-            content_aspect: aspect,
-            fixed_aspect,
-            fixed_canvas,
-            card_in_box: (1., 1.),
-        }
-    }
-
     #[test]
-    fn even_resize_reads_a_framed_card_as_its_recording() {
-        // A 1920 x 1080 recording at Even padding 10 (2136 x 1296 canvas)
-        // with a browser frame: the card is the recording plus the bar, fitted
-        // into the 1920 x 1080 box padding leaves.
-        let insets = cap_rendering::frame_chrome::chrome_insets(cap_project::FrameStyle::Browser);
-        let content_h = (1920. / (16. / 9. + insets.left + insets.right))
-            .min(1080. / (1. + insets.top + insets.bottom));
-        let card = (
-            content_h * (16. / 9. + insets.left + insets.right),
-            content_h * (1. + insets.top + insets.bottom),
-        );
-        let resize = EvenResize::from_card((2136., 1296.), card, false, false, insets);
-        assert!((resize.content_aspect - 16. / 9.).abs() < 1e-9);
-        let box_width = card.0 / 2136. / resize.card_in_box.0;
-        assert!((resize.padding_for_width(box_width) - 10.).abs() < 1e-6);
-    }
-
-    #[test]
-    fn even_resize_inverts_its_own_layout() {
-        for (output, aspect) in [
-            ((2136., 1296.), 16. / 9.),
-            ((1296., 2136.), 9. / 16.),
-            ((1920., 1080.), 1.6),
-        ] {
-            for (fixed_aspect, fixed_canvas) in [(false, false), (true, false), (false, true)] {
-                let resize = even_resize(output, aspect, fixed_aspect, fixed_canvas);
-                for padding in [0., 2.5, 10., 25., 40.] {
-                    let (width, _) = resize.size_at(padding);
-                    let back = resize.padding_for_width(width);
-                    assert!(
-                        (back - padding).abs() < 1e-6,
-                        "{output:?} {aspect} fixed aspect {fixed_aspect} fixed canvas {fixed_canvas}: {padding} -> {back}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn even_resize_in_a_style_segment_keeps_the_base_canvas() {
-        // Base project unpadded (1920 x 1080 canvas); the segment pads 10
-        // evenly, so its 2136 x 1296 layout is fitted into the base canvas.
-        let resize = even_resize((1920., 1080.), 16. / 9., false, true);
-        let (width, height) = resize.size_at(10.);
-        assert!((width - 1600. / 1920.).abs() < 1e-9 && (height - 900. / 1080.).abs() < 1e-9);
-        assert!((resize.padding_for_width(1600. / 1920.) - 10.).abs() < 1e-9);
-        // The growing canvas would read the same width as more padding.
-        let growing = even_resize((1920., 1080.), 16. / 9., false, false);
-        assert!(growing.padding_for_width(1600. / 1920.) > 15.);
+    fn the_video_resizes_about_its_middle_and_past_the_canvas() {
+        let start = NormRect {
+            x: 0.,
+            y: 0.35,
+            w: 1.,
+            h: 0.3,
+        };
+        let resize = |delta, scale, filled| {
+            display_resize_rect(
+                start,
+                (180., 320.),
+                delta,
+                (1, 1),
+                &SnapTargets::default(),
+                true,
+                (scale, filled),
+            )
+        };
+        let (rect, factor, _) = resize((180., 0.), 1., false);
+        assert!(factor > 2. && rect.w > 2. && rect.x < -0.5);
+        assert!((rect.x + rect.w / 2. - 0.5).abs() < 1e-9);
+        assert!((rect.y + rect.h / 2. - 0.5).abs() < 1e-9);
+        assert!(resize((-60., 0.), 1., false).1 < 1.);
+        assert_eq!(resize((-60., 0.), 1., true).1, 1.);
+        let (_, factor, _) = resize((9_000., 0.), 2., false);
+        assert!((factor * 2. - cap_project::MAX_DISPLAY_SCALE).abs() < 1e-9);
     }
 
     #[test]
@@ -3290,10 +3123,7 @@ impl EditorWindow {
         const HANDLE_REACH: f64 = 6.;
         let video_selected = match self.canvas_selection {
             Some(selected) => selected == CanvasSelection::Display,
-            None => self
-                .selection
-                .as_ref()
-                .is_some_and(|selection| selection.track == TrackKind::Clip),
+            None => self.clip_selected(),
         };
         if !video_selected || !self.show_display() || rotation.rem_euclid(180.) > 0.01 {
             return false;

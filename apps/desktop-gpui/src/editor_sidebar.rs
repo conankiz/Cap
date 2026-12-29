@@ -3131,41 +3131,46 @@ impl EditorWindow {
                         .child(div().mb(px(10.)).child(self.render_padding_mode(cx)))
                         // The custom screen position row, shown only once the
                         // display has been dragged on the canvas (`:2656-2667`).
-                        .children(background.display_position.map(|_| {
-                            div()
-                                .flex()
-                                .flex_row()
-                                .justify_between()
-                                .items_center()
-                                .h(px(34.))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(12.))
-                                        .text_color(Hsla::from(theme.editor.text_2))
-                                        .child(tr::editor::sidebar::layout::custom_position()),
-                                )
-                                .child(section_action(
-                                    &theme,
-                                    "reset-display-position",
-                                    tr::common::reset(),
-                                    None,
-                                    false,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.edit_background(
-                                            "display-position",
-                                            |project| {
-                                                project.background.display_position = None;
-                                                true
-                                            },
-                                            window,
-                                            cx,
-                                        );
-                                    }),
-                                ))
-                                .into_any_element()
-                        }))
+                        .children(
+                            (background.display_position.is_some()
+                                || background.display_scale.is_some())
+                            .then(|| {
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .justify_between()
+                                    .items_center()
+                                    .h(px(34.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(12.))
+                                            .text_color(Hsla::from(theme.editor.text_2))
+                                            .child(tr::editor::sidebar::layout::custom_position()),
+                                    )
+                                    .child(section_action(
+                                        &theme,
+                                        "reset-display-position",
+                                        tr::common::reset(),
+                                        None,
+                                        false,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.edit_background(
+                                                "display-position",
+                                                |project| {
+                                                    project.background.display_position = None;
+                                                    project.background.display_scale = None;
+                                                    true
+                                                },
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                    ))
+                                    .into_any_element()
+                            }),
+                        )
                         .child(self.slider_field(
                             tr::editor::sidebar::layout::rounded_corners(),
                             SliderKey::Bg(BgSlider::Rounding),

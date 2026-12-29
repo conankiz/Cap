@@ -2778,7 +2778,7 @@ volume = "Volume"
 
 [editor.sidebar.layout]
 background_blur = "Flou de l'arrière-plan"
-custom_position = "Position d'écran personnalisée (déplacée sur le canevas)"
+custom_position = "Position et taille d'écran personnalisées (déplacées sur le canevas)"
 motion_blur = "Flou de mouvement"
 padding = "Marge"
 padding_style = "Style de marge"
@@ -3502,6 +3502,7 @@ voice_eq = "EQ vocal"
 [editor.timeline.track]
 hide = "Masquer la piste"
 lock = "Verrouiller la piste"
+locked = "Cette piste est verrouillée. Déverrouillez-la pour la modifier."
 numbered = "Piste {number}"
 show = "Afficher la piste"
 unlock = "Déverrouiller la piste"

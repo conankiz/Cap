@@ -447,6 +447,9 @@ impl EditorWindow {
         if times.is_empty() {
             return;
         }
+        if self.refuse_locked_clip(window, cx) {
+            return;
+        }
         let split = self.edit(|timeline| split_clips_at(timeline, &times), window, cx);
         self.focus_root(window, cx);
         if split {

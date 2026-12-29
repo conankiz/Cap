@@ -2778,7 +2778,7 @@ volume = "Volumen"
 
 [editor.sidebar.layout]
 background_blur = "Desenfoque del fondo"
-custom_position = "Posición de pantalla personalizada (arrastrada en el lienzo)"
+custom_position = "Posición y tamaño de pantalla personalizados (arrastrados en el lienzo)"
 motion_blur = "Desenfoque de movimiento"
 padding = "Margen"
 padding_style = "Estilo de margen"
@@ -3502,6 +3502,7 @@ voice_eq = "EQ de voz"
 [editor.timeline.track]
 hide = "Ocultar pista"
 lock = "Bloquear pista"
+locked = "Esta pista está bloqueada. Desbloquéala para hacer cambios."
 numbered = "Pista {number}"
 show = "Mostrar pista"
 unlock = "Desbloquear pista"

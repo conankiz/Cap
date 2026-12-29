@@ -2778,7 +2778,7 @@ volume = "音量"
 
 [editor.sidebar.layout]
 background_blur = "背景のぼかし"
-custom_position = "カスタムの画面位置（キャンバスでドラッグ）"
+custom_position = "カスタムの画面位置とサイズ（キャンバスでドラッグ）"
 motion_blur = "モーションブラー"
 padding = "余白"
 padding_style = "余白のスタイル"
@@ -3502,6 +3502,7 @@ voice_eq = "ボイスEQ"
 [editor.timeline.track]
 hide = "トラックを隠す"
 lock = "トラックをロック"
+locked = "このトラックはロックされています。変更するにはロックを解除してください。"
 numbered = "トラック {number}"
 show = "トラックを表示"
 unlock = "トラックのロックを解除"

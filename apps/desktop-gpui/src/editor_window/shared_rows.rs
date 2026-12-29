@@ -97,15 +97,19 @@ impl EditorWindow {
     pub(crate) fn track_locked(&self, kind: TrackKind, lane: u32) -> bool {
         kind.overlay_track(lane)
             .is_some_and(|track| self.project.track_locked(track))
+            || kind
+                .base_track(lane)
+                .is_some_and(|track| self.project.locked_base_tracks.contains(&track))
     }
 
     /// `selection` without what sits on locked tracks.
     pub(super) fn without_locked(&self, mut selection: Selection) -> Option<Selection> {
         if let Some(timeline) = self.project.timeline.as_ref()
-            && !self.project.locked_tracks.is_empty()
+            && !(self.project.locked_tracks.is_empty()
+                && self.project.locked_base_tracks.is_empty())
         {
             selection.indices.retain(|index| {
-                edits::overlay_segment_lane(timeline, selection.track, *index)
+                edits::segment_lane(timeline, selection.track, *index)
                     .is_none_or(|lane| !self.track_locked(selection.track, lane))
             });
             if selection.indices.is_empty() {
@@ -426,19 +430,49 @@ impl EditorWindow {
         cx: &mut Context<Self>,
     ) {
         let locked = !self.row_locked(row);
-        let tracks: Vec<cap_project::OverlayTrack> = self
-            .timeline
-            .row_tracks(row)
+        let rows: Vec<TrackRow> = self.timeline.row_tracks(row).collect();
+        let tracks: Vec<cap_project::OverlayTrack> = rows
+            .iter()
             .filter_map(|track| track.kind.overlay_track(track.lane))
             .collect();
+        let base: Vec<cap_project::BaseTrack> = rows
+            .iter()
+            .filter_map(|track| track.kind.base_track(track.lane))
+            .collect();
+        if row.kind == TrackKind::Clip {
+            self.clip_speed = None;
+            self.transition_popover = None;
+        }
         let held = self.held_selections().to_vec();
         self.edit_timeline_project(
-            |project| project.set_tracks_locked(&tracks, locked),
+            |project| {
+                project
+                    .locked_base_tracks
+                    .retain(|track| !base.contains(track));
+                if locked {
+                    project.locked_base_tracks.extend_from_slice(&base);
+                }
+                project.set_tracks_locked(&tracks, locked);
+                true
+            },
             window,
             cx,
         );
         self.hold_selections(held, cx);
         self.note_edit("lock-track", Some(row.kind));
+    }
+
+    /// Whether the clip track is locked, saying so when it is.
+    pub(crate) fn refuse_locked_clip(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let locked = self.track_locked(TrackKind::Clip, 0);
+        if locked {
+            self.show_notice(tr::editor::timeline::track::locked(), window, cx);
+        }
+        locked
     }
 
     /// The row's lock, beside its show or hide toggle.
@@ -447,11 +481,15 @@ impl EditorWindow {
         row: TrackRow,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let config = self.project.timeline.as_ref()?;
         self.timeline
             .row_tracks(row)
-            .filter_map(|track| track.kind.overlay_track(track.lane))
-            .find_map(|track| edits::overlay_lane_enabled(config, track))?;
+            .any(|track| {
+                self.timeline
+                    .segments(track.kind)
+                    .iter()
+                    .any(|segment| segment.lane == track.lane)
+            })
+            .then_some(())?;
         let locked = self.row_locked(row);
         let theme = crate::theme::Theme::dark();
         let label = if locked {

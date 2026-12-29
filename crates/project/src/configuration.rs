@@ -446,6 +446,13 @@ pub struct BackgroundConfiguration {
     /// `None` keeps the display centered. When a frame is active this is the
     /// center of the framed card (chrome included), not the bare video.
     pub display_position: Option<XY<f64>>,
+    /// How much larger or smaller than the layout makes it the display is
+    /// drawn. Read it through [`ProjectConfiguration::display_scale`].
+    #[serde(
+        deserialize_with = "lenient_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_scale: Option<f64>,
     pub shadow: f32,
     pub advanced_shadow: Option<ShadowConfiguration>,
     pub border: Option<BorderConfiguration>,
@@ -481,6 +488,7 @@ impl Default for BackgroundConfiguration {
             inset: 0,
             crop: None,
             display_position: None,
+            display_scale: None,
             shadow: 73.6,
             advanced_shadow: Some(ShadowConfiguration::default()),
             border: None, // Border is disabled by default for backwards compatibility
@@ -3935,6 +3943,48 @@ pub struct OverlayTrack {
     pub track: u32,
 }
 
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum BaseTrackKind {
+    Clip,
+    Zoom,
+    Camera3d,
+    Scene,
+    Style,
+    Audio,
+    Caption,
+    Keyboard,
+}
+
+/// A timeline track that is not stacked with the overlays.
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseTrack {
+    pub kind: BaseTrackKind,
+    pub track: u32,
+}
+
+impl BaseTrack {
+    fn is_used(&self, timeline: &TimelineConfiguration) -> bool {
+        match self.kind {
+            BaseTrackKind::Clip => !timeline.segments.is_empty(),
+            BaseTrackKind::Zoom => !timeline.zoom_segments.is_empty(),
+            BaseTrackKind::Camera3d => !timeline.camera3d_segments.is_empty(),
+            BaseTrackKind::Scene => !timeline.scene_segments.is_empty(),
+            BaseTrackKind::Caption => !timeline.caption_segments.is_empty(),
+            BaseTrackKind::Keyboard => !timeline.keyboard_segments.is_empty(),
+            BaseTrackKind::Style => timeline
+                .style_segments
+                .iter()
+                .any(|segment| segment.track == self.track),
+            BaseTrackKind::Audio => timeline
+                .audio_segments
+                .iter()
+                .any(|segment| segment.track == self.track),
+        }
+    }
+}
+
 #[derive(Type, Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectConfiguration {
@@ -3972,6 +4022,9 @@ pub struct ProjectConfiguration {
     /// draws them like any other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locked_tracks: Vec<OverlayTrack>,
+    /// The same for the tracks that are not overlays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked_base_tracks: Vec<BaseTrack>,
     pub captions: Option<CaptionsData>,
     pub keyboard: Option<KeyboardData>,
     pub clips: Vec<ClipConfiguration>,
@@ -4099,6 +4152,7 @@ impl Default for ProjectConfiguration {
             overlay_order_with_shapes: Vec::new(),
             overlay_rows: Vec::new(),
             locked_tracks: Vec::new(),
+            locked_base_tracks: Vec::new(),
             captions: Default::default(),
             keyboard: Default::default(),
             clips: Default::default(),
@@ -4247,6 +4301,7 @@ impl ProjectConfiguration {
         preset.overlay_order_with_shapes = self.overlay_order_with_shapes.clone();
         preset.overlay_rows = self.overlay_rows.clone();
         preset.locked_tracks = self.locked_tracks.clone();
+        preset.locked_base_tracks = self.locked_base_tracks.clone();
         preset.clips = self.clips.clone();
         preset.markers = self.markers.clone();
         preset.camera_picture = self.camera_picture.clone();
@@ -4288,11 +4343,13 @@ impl ProjectConfiguration {
     /// Drops the lock of every track that has nothing left on it, so a new
     /// item that reuses the track starts out free.
     pub fn unlock_empty_tracks(&mut self) {
-        if self.locked_tracks.is_empty() {
-            return;
+        if !self.locked_tracks.is_empty() {
+            let used = self.overlay_tracks();
+            self.locked_tracks.retain(|track| used.contains(track));
         }
-        let used = self.overlay_tracks();
-        self.locked_tracks.retain(|track| used.contains(track));
+        let timeline = self.timeline.as_ref();
+        self.locked_base_tracks
+            .retain(|track| timeline.is_some_and(|timeline| track.is_used(timeline)));
     }
 
     pub fn has_overlay_order(&self) -> bool {

@@ -46,8 +46,8 @@ mod playback_follow;
 pub use playback_follow::PlaybackFollow;
 
 use cap_project::{
-    CaptionTrackSegment, MaskKind, OverlayTrack, OverlayTrackKind, ProjectConfiguration, SceneMode,
-    ShapeKind, TextLayout, TimelineConfiguration, ZoomMode,
+    BaseTrack, BaseTrackKind, CaptionTrackSegment, MaskKind, OverlayTrack, OverlayTrackKind,
+    ProjectConfiguration, SceneMode, ShapeKind, TextLayout, TimelineConfiguration, ZoomMode,
 };
 use gpui::{
     AnyElement, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -1231,6 +1231,23 @@ impl TrackKind {
             self,
             Self::Text | Self::Shape | Self::Mask | Self::Audio | Self::Style | Self::Image
         )
+    }
+
+    /// The track in the terms its lock is saved in, for kinds that are not
+    /// overlays.
+    pub fn base_track(self, track: u32) -> Option<BaseTrack> {
+        let kind = match self {
+            Self::Clip => BaseTrackKind::Clip,
+            Self::Zoom => BaseTrackKind::Zoom,
+            Self::ThreeD => BaseTrackKind::Camera3d,
+            Self::Scene => BaseTrackKind::Scene,
+            Self::Style => BaseTrackKind::Style,
+            Self::Audio => BaseTrackKind::Audio,
+            Self::Caption => BaseTrackKind::Caption,
+            Self::Keyboard => BaseTrackKind::Keyboard,
+            Self::Image | Self::Text | Self::Shape | Self::Mask => return None,
+        };
+        Some(BaseTrack { kind, track })
     }
 
     pub fn overlay_track(self, track: u32) -> Option<OverlayTrack> {

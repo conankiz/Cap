@@ -2780,7 +2780,7 @@ volume = "Volume"
 
 [editor.sidebar.layout]
 background_blur = "Background blur"
-custom_position = "Custom screen position (dragged on canvas)"
+custom_position = "Custom screen position and size (dragged on canvas)"
 motion_blur = "Motion blur"
 padding = "Padding"
 padding_style = "Padding style"
@@ -3504,6 +3504,7 @@ voice_eq = "Voice EQ"
 [editor.timeline.track]
 hide = "Hide track"
 lock = "Lock track"
+locked = "This track is locked. Unlock it to make changes."
 numbered = { text = "Track {number}", context = "Name of a timeline row. {number} counts up from the video at the bottom." }
 show = "Show track"
 unlock = "Unlock track"

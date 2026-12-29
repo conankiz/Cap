@@ -161,7 +161,12 @@ impl EditorWindow {
             start: self.playhead,
             capture_start: None,
             lane: self.project.timeline.as_ref().map_or(0, |timeline| {
-                edits::free_lane(&timeline.audio_segments, self.playhead, f64::INFINITY)
+                edits::free_lane_beside(
+                    &timeline.audio_segments,
+                    self.playhead,
+                    f64::INFINITY,
+                    |lane| self.track_locked(TrackKind::Audio, lane),
+                )
             }),
             play_audio: false,
             previous_speed: self.preview_speed,

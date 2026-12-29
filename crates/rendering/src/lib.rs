@@ -4519,31 +4519,48 @@ impl ProjectUniforms {
         project.canvas_size.is_some_and(|canvas| canvas.fill)
     }
 
+    fn resting_layout(
+        options: &RenderOptions,
+        project: &ProjectConfiguration,
+    ) -> (DisplayLayout, XY<f64>) {
+        let (width, height) = Self::get_base_size(options, project);
+        let resolution = project
+            .canvas_size
+            .map_or(XY::new(width, height), |canvas| canvas.size());
+        let output = Self::get_output_size(options, project, resolution);
+        let layout = Self::display_layout(options, project, resolution, options.screen_size);
+        (layout, XY::new(f64::from(output.0), f64::from(output.1)))
+    }
+
+    /// The middle of the display card without any zoom, in fractions of the
+    /// canvas.
+    pub fn resting_display_center(
+        options: &RenderOptions,
+        project: &ProjectConfiguration,
+    ) -> XY<f64> {
+        let (layout, output) = Self::resting_layout(options, project);
+        (layout.outer_offset + layout.outer_size / 2.0) / output
+    }
+
     /// Where the recording sits on the project's canvas at rest, for moving
     /// overlays along when the canvas changes.
     pub fn canvas_placement(
         options: &RenderOptions,
         project: &ProjectConfiguration,
     ) -> cap_project::CanvasPlacement {
-        let layout = |project: &ProjectConfiguration| {
-            let (width, height) = Self::get_base_size(options, project);
-            let resolution = project
-                .canvas_size
-                .map_or(XY::new(width, height), |canvas| canvas.size());
-            let output = Self::get_output_size(options, project, resolution);
-            let output = XY::new(f64::from(output.0), f64::from(output.1));
-            let layout = Self::display_layout(options, project, resolution, options.screen_size);
-            (layout.content_offset / output, layout.content_size / output)
-        };
-        let (origin, size) = layout(project);
+        let (layout, output) = Self::resting_layout(options, project);
         let fill = Self::fills_canvas(project);
-        let fitted = if fill {
+        let size = layout.content_size / output;
+        let fitted = if fill || project.background.display_scale.is_some() {
             let mut fitted = project.clone();
             fitted.canvas_size = fitted.canvas_size.map(|canvas| canvas.with_fill(false));
-            layout(&fitted).1
+            fitted.background.display_scale = None;
+            let (layout, output) = Self::resting_layout(options, &fitted);
+            layout.content_size / output
         } else {
             size
         };
+        let origin = layout.content_offset / output;
         cap_project::CanvasPlacement {
             origin,
             size,
@@ -4800,6 +4817,19 @@ impl ProjectUniforms {
             let content_offset =
                 outer_offset + XY::new(insets.left * content_h, insets.top * content_h);
             (outer_offset, outer_size, content_offset, content_size)
+        };
+
+        let scale = project.display_scale();
+        let (outer_offset, outer_size, content_offset, content_size) = if scale == 1.0 {
+            (outer_offset, outer_size, content_offset, content_size)
+        } else {
+            let middle = outer_offset + outer_size / 2.0;
+            (
+                middle + (outer_offset - middle) * scale,
+                outer_size * scale,
+                middle + (content_offset - middle) * scale,
+                content_size * scale,
+            )
         };
 
         let covers = |offset: f64, size: f64, output: f64, center: f64| {
@@ -7303,6 +7333,30 @@ mod tests {
         assert!((fill.fitted.y - fit.size.y).abs() < 1e-9);
         let plain = ProjectUniforms::canvas_placement(&options, &ProjectConfiguration::default());
         assert_eq!(plain.size, XY::new(1.0, 1.0));
+    }
+
+    #[test]
+    fn a_display_scale_grows_the_recording_about_its_middle() {
+        let options = wide_recording();
+        for fill in [false, true] {
+            let mut project = canvas_project(1080, 1920, fill);
+            project.background.display_position = Some(XY::new(0.5, 0.4));
+            let before = ProjectUniforms::canvas_placement(&options, &project);
+            let middle = ProjectUniforms::resting_display_center(&options, &project);
+            project.background.display_scale = Some(2.0);
+            let after = ProjectUniforms::canvas_placement(&options, &project);
+            assert!((after.size.x - before.size.x * 2.0).abs() < 1e-9);
+            assert!((after.size.y - before.size.y * 2.0).abs() < 1e-9);
+            assert!((after.fitted.y - before.fitted.y).abs() < 1e-9);
+            if !fill {
+                let moved = ProjectUniforms::resting_display_center(&options, &project);
+                assert!((moved.x - middle.x).abs() < 1e-9 && (moved.y - 0.4).abs() < 1e-9);
+            }
+            project.background.display_scale = Some(0.5);
+            let small = ProjectUniforms::canvas_placement(&options, &project);
+            let share = if fill { 1.0 } else { 0.5 };
+            assert!((small.size.x - before.size.x * share).abs() < 1e-9);
+        }
     }
 
     #[test]

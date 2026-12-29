@@ -1377,6 +1377,14 @@ pub fn delete_track_lane_and_order(
             }
         }
     }
+    if let Some(deleted) = kind.base_track(lane) {
+        project.locked_base_tracks.retain(|track| *track != deleted);
+        for track in &mut project.locked_base_tracks {
+            if track.kind == deleted.kind && track.track > deleted.track {
+                track.track -= 1;
+            }
+        }
+    }
     let order_changed = next_order.is_some_and(|order| {
         if project.overlay_order() == order.as_slice() {
             false
@@ -1517,7 +1525,7 @@ fn place_on_lane<T: TrackSegmentOps>(
     at
 }
 
-pub fn overlay_segment_lane(
+fn overlay_segment_lane(
     timeline: &TimelineConfiguration,
     kind: TrackKind,
     index: usize,
@@ -1562,6 +1570,27 @@ fn overlay_lane_used(timeline: &TimelineConfiguration, kind: TrackKind, lane: u3
             .iter()
             .any(|segment| segment.track == lane),
         _ => false,
+    }
+}
+
+/// The lane a segment of any track is on, `None` when there is no such
+/// segment on a track that has several.
+pub fn segment_lane(
+    timeline: &TimelineConfiguration,
+    kind: TrackKind,
+    index: usize,
+) -> Option<u32> {
+    match kind {
+        TrackKind::Style => timeline
+            .style_segments
+            .get(index)
+            .map(|segment| segment.track),
+        TrackKind::Audio => timeline
+            .audio_segments
+            .get(index)
+            .map(|segment| segment.track),
+        _ if kind.overlay_track(0).is_some() => overlay_segment_lane(timeline, kind, index),
+        _ => Some(0),
     }
 }
 
@@ -1629,7 +1658,40 @@ pub fn nearest_free_start(taken: &[(f64, f64)], start: f64, length: f64) -> f64 
         .unwrap_or(start)
 }
 
-pub fn reorder_track_lane(
+fn moved_lane(lane: u32, from: u32, to: u32) -> u32 {
+    if lane == from {
+        to
+    } else if from < to && lane > from && lane <= to {
+        lane - 1
+    } else if from > to && lane >= to && lane < from {
+        lane + 1
+    } else {
+        lane
+    }
+}
+
+/// Moves a style or audio lane, and its lock with it.
+pub fn reorder_base_lane(
+    project: &mut ProjectConfiguration,
+    kind: TrackKind,
+    from: u32,
+    to: u32,
+) -> bool {
+    let changed = project
+        .timeline
+        .as_mut()
+        .is_some_and(|timeline| reorder_track_lane(timeline, kind, from, to));
+    if changed && let Some(moved) = kind.base_track(from) {
+        for track in &mut project.locked_base_tracks {
+            if track.kind == moved.kind {
+                track.track = moved_lane(track.track, from, to);
+            }
+        }
+    }
+    changed
+}
+
+fn reorder_track_lane(
     timeline: &mut TimelineConfiguration,
     kind: TrackKind,
     from: u32,
@@ -1648,15 +1710,7 @@ pub fn reorder_track_lane(
         let mut changed = false;
         for segment in segments {
             let lane = segment.lane();
-            let next = if lane == from {
-                to
-            } else if from < to && lane > from && lane <= to {
-                lane - 1
-            } else if from > to && lane >= to && lane < from {
-                lane + 1
-            } else {
-                lane
-            };
+            let next = moved_lane(lane, from, to);
             if next != lane {
                 set(segment, next);
                 changed = true;
@@ -7238,6 +7292,41 @@ mod style_image_tests {
         assert_eq!(nearest_free_start(&taken, 2.8, 1.), 3.);
         assert_eq!(nearest_free_start(&taken, 3.4, 2.), 6.);
         assert_eq!(nearest_free_start(&taken, -1., 1.), 0.);
+    }
+
+    #[test]
+    fn a_locked_audio_lane_stays_locked_when_lanes_move() {
+        let mut project = project();
+        let timeline = project.timeline.as_mut().unwrap();
+        timeline.audio_segments = (0..3)
+            .map(|lane| {
+                default_audio_segment(0., 2., lane, "music.mp3".into(), "music".into(), None)
+            })
+            .collect();
+        project.locked_base_tracks = vec![TrackKind::Audio.base_track(2).unwrap()];
+        assert!(reorder_base_lane(&mut project, TrackKind::Audio, 2, 0));
+        assert_eq!(
+            project.locked_base_tracks,
+            [TrackKind::Audio.base_track(0).unwrap()]
+        );
+        assert!(reorder_base_lane(&mut project, TrackKind::Audio, 0, 1));
+        assert!(delete_track_lane_and_order(
+            &mut project,
+            &[],
+            TrackKind::Audio,
+            0
+        ));
+        assert_eq!(
+            project.locked_base_tracks,
+            [TrackKind::Audio.base_track(0).unwrap()]
+        );
+        assert!(delete_track_lane_and_order(
+            &mut project,
+            &[],
+            TrackKind::Audio,
+            0
+        ));
+        assert!(project.locked_base_tracks.is_empty());
     }
 
     #[test]

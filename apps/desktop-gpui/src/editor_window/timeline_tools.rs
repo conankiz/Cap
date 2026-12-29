@@ -426,6 +426,9 @@ impl EditorWindow {
         let Some((start, end)) = self.timeline_range() else {
             return;
         };
+        if self.refuse_locked_clip(window, cx) {
+            return;
+        }
         let mut outcome = OutputRangeCut::Empty;
         self.edit(
             |timeline| {
@@ -643,6 +646,9 @@ impl EditorWindow {
         let time = self.playhead;
         match self.trim_target(side) {
             Some(TrackKind::Clip) => {
+                if self.refuse_locked_clip(window, cx) {
+                    return;
+                }
                 let mut outcome = (RangeCut::Empty, None);
                 self.edit(
                     |timeline| {

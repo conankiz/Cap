@@ -2778,7 +2778,7 @@ volume = "音量"
 
 [editor.sidebar.layout]
 background_blur = "背景模糊"
-custom_position = "自定义屏幕位置（在画布上拖动）"
+custom_position = "自定义屏幕位置和大小（在画布上拖动）"
 motion_blur = "运动模糊"
 padding = "边距"
 padding_style = "边距样式"
@@ -3502,6 +3502,7 @@ voice_eq = "人声 EQ"
 [editor.timeline.track]
 hide = "隐藏轨道"
 lock = "锁定轨道"
+locked = "此轨道已锁定。请先解锁再修改。"
 numbered = "轨道 {number}"
 show = "显示轨道"
 unlock = "解锁轨道"

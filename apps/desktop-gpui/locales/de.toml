@@ -2778,7 +2778,7 @@ volume = "Lautstärke"
 
 [editor.sidebar.layout]
 background_blur = "Hintergrundunschärfe"
-custom_position = "Eigene Bildschirmposition (auf der Leinwand verschoben)"
+custom_position = "Eigene Bildschirmposition und -größe (auf der Leinwand gezogen)"
 motion_blur = "Bewegungsunschärfe"
 padding = "Rand"
 padding_style = "Randstil"
@@ -3502,6 +3502,7 @@ voice_eq = "Stimm-EQ"
 [editor.timeline.track]
 hide = "Spur ausblenden"
 lock = "Spur sperren"
+locked = "Diese Spur ist gesperrt. Entsperren Sie sie, um etwas zu ändern."
 numbered = "Spur {number}"
 show = "Spur einblenden"
 unlock = "Spur entsperren"

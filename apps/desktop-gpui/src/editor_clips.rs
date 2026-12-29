@@ -749,7 +749,7 @@ impl EditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.clip_segments().len() < 2 {
+        if self.clip_segments().len() < 2 || self.refuse_locked_clip(window, cx) {
             return;
         }
         // The trash button stops the press that would blur the rename input,

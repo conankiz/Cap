@@ -519,7 +519,7 @@ fn editor_panels_match_the_literals_they_replaced() {
         ),
         (
             tr::editor::sidebar::layout::custom_position(),
-            "Custom screen position (dragged on canvas)",
+            "Custom screen position and size (dragged on canvas)",
         ),
         (
             tr::editor::sidebar::layout::rounded_corners(),

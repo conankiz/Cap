@@ -7,6 +7,9 @@ pub const MIN_CANVAS_SIDE: u32 = 64;
 /// The largest side every H.264 encoder Cap ships with accepts.
 pub const MAX_CANVAS_SIDE: u32 = 4096;
 
+pub const MIN_DISPLAY_SCALE: f64 = 0.1;
+pub const MAX_DISPLAY_SCALE: f64 = 8.0;
+
 /// The video's exact size in pixels, for when a ratio is not enough: a
 /// 1080 x 1920 vertical video, a 600 x 750 post. [`AspectRatio`] keeps the
 /// nearest ratio beside it, which is what a Cap that does not know this field
@@ -80,8 +83,8 @@ impl CanvasSize {
 pub struct CanvasPlacement {
     pub origin: XY<f64>,
     pub size: XY<f64>,
-    /// The size the recording has when it fits inside the canvas. The same as
-    /// `size` unless `fill` is on.
+    /// The size the layout gives the recording when it fits inside the canvas,
+    /// before `fill` or a display scale changes it.
     pub fitted: XY<f64>,
     pub fill: bool,
 }
@@ -130,12 +133,28 @@ fn kept_in_view(center: XY<f64>, size: XY<f64>) -> XY<f64> {
 }
 
 impl ProjectConfiguration {
+    /// How much the recording is enlarged on the canvas. A filled canvas never
+    /// goes below 1, which is where its edges would show.
+    pub fn display_scale(&self) -> f64 {
+        let least = if self.canvas_size.is_some_and(|canvas| canvas.fill) {
+            1.0
+        } else {
+            MIN_DISPLAY_SCALE
+        };
+        self.background
+            .display_scale
+            .filter(|scale| scale.is_finite())
+            .unwrap_or(1.0)
+            .clamp(least, MAX_DISPLAY_SCALE)
+    }
+
     /// Sets the canvas, keeping the nearest plain ratio in step with it.
     /// `None` goes back to the recording's own shape.
     pub fn set_canvas_size(&mut self, canvas: Option<CanvasSize>) {
         let filled = |canvas: Option<CanvasSize>| canvas.is_some_and(|canvas| canvas.fill);
         if filled(self.canvas_size) != filled(canvas) {
             self.background.display_position = None;
+            self.background.display_scale = None;
         }
         self.aspect_ratio = canvas.as_ref().map(CanvasSize::nearest_ratio);
         self.canvas_size = canvas;
@@ -148,7 +167,7 @@ impl ProjectConfiguration {
         if from == to || !from.is_usable() || !to.is_usable() {
             return;
         }
-        self.refit_shapes_and_masks(from, to);
+        self.refit_shapes_and_masks(from, to, !to.fill, |_| true);
         let Some(timeline) = self.timeline.as_mut() else {
             return;
         };
@@ -176,9 +195,23 @@ impl ProjectConfiguration {
         }
     }
 
-    /// The part of [`Self::refit_overlays`] that also applies when the
-    /// recording itself is moved about on a filled canvas.
-    pub fn refit_shapes_and_masks(&mut self, from: &CanvasPlacement, to: &CanvasPlacement) {
+    /// Moves the shapes and masks that sit on the recording along when it is
+    /// dragged or resized on its canvas. What was drawn beside it stays.
+    pub fn move_with_recording(&mut self, from: &CanvasPlacement, to: &CanvasPlacement) {
+        let within = |value: f64, start: f64, side: f64| (start..=start + side).contains(&value);
+        let (origin, size, fill) = (from.origin, from.size, from.fill);
+        self.refit_shapes_and_masks(from, to, false, |center| {
+            fill || (within(center.x, origin.x, size.x) && within(center.y, origin.y, size.y))
+        });
+    }
+
+    fn refit_shapes_and_masks(
+        &mut self,
+        from: &CanvasPlacement,
+        to: &CanvasPlacement,
+        keep_in_view: bool,
+        moves: impl Fn(XY<f64>) -> bool,
+    ) {
         if from == to || !from.is_usable() || !to.is_usable() {
             return;
         }
@@ -187,7 +220,14 @@ impl ProjectConfiguration {
         };
         let scale = XY::new(to.size.x / from.size.x, to.size.y / from.size.y);
         let map = |point| CanvasPlacement::map(from, to, point);
+        let middle = |shape: &crate::ShapeSegment| {
+            let rect = shape.rect();
+            XY::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+        };
         for shape in &mut timeline.shape_segments {
+            if !moves(middle(shape)) {
+                continue;
+            }
             shape.from = map(shape.from);
             shape.to = map(shape.to);
             shape.tail = map(shape.tail);
@@ -195,15 +235,18 @@ impl ProjectConfiguration {
             shape.stroke_width *= unit;
             shape.corner_radius *= unit;
             shape.font_size *= unit;
-            if to.fill {
+            if !keep_in_view {
                 continue;
             }
             let rect = shape.rect();
-            let center = XY::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            let center = middle(shape);
             let kept = kept_in_view(center, XY::new(rect.w, rect.h));
             shape.translate(kept.x - center.x, kept.y - center.y);
         }
         for mask in &mut timeline.mask_segments {
+            if !moves(mask.center) {
+                continue;
+            }
             mask.center = map(mask.center);
             mask.size = XY::new(mask.size.x * scale.x, mask.size.y * scale.y);
             for key in &mut mask.keyframes.position {
@@ -428,5 +471,50 @@ mod tests {
         project.refit_overlays(&vertical(false), &WHOLE);
         let text = &project.timeline.as_ref().unwrap().text_segments[0];
         assert!(text.center.y + text.size.y / 2.0 <= 1.0 + 1e-9);
+    }
+
+    #[test]
+    fn what_covers_the_recording_moves_with_it_and_the_rest_stays() {
+        let place = |x: f64, y: f64, w: f64, h: f64| CanvasPlacement {
+            origin: XY::new(x, y),
+            size: XY::new(w, h),
+            fitted: XY::new(1.0, 0.3),
+            fill: false,
+        };
+        let mask = |x: f64, y: f64| {
+            serde_json::json!({
+                "start": 0.0, "end": 1.0, "maskType": "sensitive",
+                "center": { "x": x, "y": y }, "size": { "x": 0.1, "y": 0.1 }
+            })
+        };
+        let mut project = ProjectConfiguration {
+            timeline: serde_json::from_value(serde_json::json!({
+                "segments": [],
+                "zoomSegments": [],
+                "maskSegments": [mask(0.5, 0.5), mask(0.25, 0.4), mask(0.5, 0.9)]
+            }))
+            .unwrap(),
+            ..Default::default()
+        };
+        let before = place(0.0, 0.35, 1.0, 0.3);
+        let after = place(-0.5, 0.2, 2.0, 0.6);
+        project.move_with_recording(&before, &after);
+        let masks = |project: &ProjectConfiguration| {
+            project
+                .timeline
+                .as_ref()
+                .unwrap()
+                .mask_segments
+                .iter()
+                .map(|mask| (mask.center, mask.size))
+                .collect::<Vec<_>>()
+        };
+        let moved = masks(&project);
+        let close = |a: XY<f64>, x: f64, y: f64| (a.x - x).abs() < 1e-9 && (a.y - y).abs() < 1e-9;
+        assert!(close(moved[0].0, 0.5, 0.5) && close(moved[0].1, 0.2, 0.2));
+        assert!(close(moved[1].0, 0.0, 0.3));
+        assert!(close(moved[2].0, 0.5, 0.9) && close(moved[2].1, 0.1, 0.1));
+        project.move_with_recording(&after, &before);
+        assert!(close(masks(&project)[1].0, 0.25, 0.4));
     }
 }
