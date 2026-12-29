@@ -224,6 +224,7 @@ impl EditorWindow {
 
     pub(crate) fn dismiss_frame_controls(&mut self, cx: &mut Context<Self>) {
         self.finish_frame_text_edit(cx);
+        self.dismiss_canvas_controls();
         self.frame_controls.open = false;
         self.frame_controls.style_target = None;
     }
@@ -368,6 +369,7 @@ impl EditorWindow {
 
     pub(super) fn close_frame_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_frame_text_edit(cx);
+        self.dismiss_canvas_controls();
         self.frame_controls.open = false;
         self.frame_controls.style_target = None;
         self.focus_root(window, cx);

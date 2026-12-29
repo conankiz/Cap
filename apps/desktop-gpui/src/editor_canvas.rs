@@ -407,6 +407,19 @@ pub fn display_drag_center(
     (XY::new(x + raw.w / 2., y + raw.h / 2.), guides)
 }
 
+/// Where a recording that fills its canvas ends up when it is moved by `delta`
+/// canvas pixels: anywhere that still leaves no edge of the canvas uncovered.
+pub fn filled_display_center(rect: NormRect, canvas: (f64, f64), delta: (f64, f64)) -> XY<f64> {
+    let axis = |start: f64, side: f64, delta: f64, canvas: f64| {
+        let start = clamp(start + delta / canvas.max(1.), (1. - side).min(0.), 0.);
+        start + side / 2.
+    };
+    XY::new(
+        axis(rect.x, rect.w, delta.0, canvas.0),
+        axis(rect.y, rect.h, delta.1, canvas.1),
+    )
+}
+
 /// The arrow-key nudge (`:563-720`): 1px, or 10 with Shift, in canvas pixels,
 /// with the same clamp the drag uses and no snapping.
 pub fn display_nudge_center(
@@ -910,7 +923,7 @@ impl EditorWindow {
         let Some(rect) = self.element_rect(element) else {
             return;
         };
-        self.shape_drag_up(window, cx);
+        self.canvas_mouse_up(window, cx);
         self.history.pause();
         self.canvas_drag = Some(CanvasDrag {
             element,
@@ -934,7 +947,7 @@ impl EditorWindow {
         cx: &mut Context<Self>,
     ) {
         let resizable = match element {
-            CanvasSelection::Display => self.display_draggable(),
+            CanvasSelection::Display => self.display_draggable() && !self.canvas_filled(),
             CanvasSelection::Camera => self.camera_resizable(),
             CanvasSelection::Mask(_)
             | CanvasSelection::Text(_)
@@ -988,7 +1001,7 @@ impl EditorWindow {
                     ),
                 )
             });
-        self.shape_drag_up(window, cx);
+        self.canvas_mouse_up(window, cx);
         self.history.pause();
         self.canvas_drag = Some(CanvasDrag {
             element,
@@ -1200,6 +1213,9 @@ impl EditorWindow {
             return;
         }
         let (center, guides) = match element {
+            CanvasSelection::Display if self.canvas_filled() => {
+                (filled_display_center(start, size, delta), Vec::new())
+            }
             CanvasSelection::Display => display_drag_center(start, size, delta, &targets, shift),
             CanvasSelection::Camera => camera_drag_center(start, size, delta, &targets, shift),
             CanvasSelection::Mask(_)
@@ -1355,6 +1371,10 @@ impl EditorWindow {
             f64::from(f32::from(canvas.size.height)),
         );
         let center = match selected {
+            CanvasSelection::Display if self.canvas_filled() => {
+                let step = if shift { 10. } else { 1. };
+                filled_display_center(rect, size, (direction.0 * step, direction.1 * step))
+            }
             CanvasSelection::Display => display_nudge_center(rect, size, direction, shift),
             CanvasSelection::Camera => camera_nudge_center(rect, size, direction, shift),
             CanvasSelection::Mask(_)
@@ -1393,14 +1413,35 @@ impl EditorWindow {
         true
     }
 
+    fn canvas_filled(&self) -> bool {
+        self.project.canvas_size.is_some_and(|canvas| canvas.fill)
+    }
+
+    /// On a filled canvas moving the recording is how the part to show is
+    /// chosen, so blurs and shapes drawn over it move along.
     fn write_display_position(&mut self, center: XY<f64>, cx: &mut Context<Self>) {
+        let options = (self.canvas_filled()
+            && self
+                .canvas_style_target(crate::editor_sidebar::StyleGroup::Background)
+                .is_none())
+        .then(|| self.canvas_render_options())
+        .flatten();
         self.write_canvas_style(
             crate::editor_sidebar::StyleGroup::Background,
             |project| {
                 if project.background.display_position == Some(center) {
                     return false;
                 }
+                let placed = |project: &cap_project::ProjectConfiguration| {
+                    options.as_ref().map(|options| {
+                        cap_rendering::ProjectUniforms::canvas_placement(options, project)
+                    })
+                };
+                let before = placed(project);
                 project.background.display_position = Some(center);
+                if let (Some(before), Some(after)) = (before, placed(project)) {
+                    project.refit_shapes_and_masks(&before, &after);
+                }
                 true
             },
             cx,
@@ -1838,7 +1879,7 @@ impl EditorWindow {
         let (draggable, resizable, locked_message) = match element {
             CanvasSelection::Display => (
                 self.display_draggable(),
-                self.display_draggable(),
+                self.display_draggable() && !self.canvas_filled(),
                 (!self.display_draggable()).then(tr::editor::canvas::screen_locked),
             ),
             CanvasSelection::Camera => (
@@ -2641,6 +2682,24 @@ mod tests {
         assert!(center.x.abs() < 1e-9, "{center:?}");
         assert!((center.y - 0.1).abs() < 1e-9, "{center:?}");
         assert!(guides.iter().any(|guide| guide.axis == GuideAxis::V));
+    }
+
+    #[test]
+    fn a_filled_recording_can_be_dragged_edge_to_edge_but_never_uncovers_the_canvas() {
+        let rect = NormRect {
+            x: -1.,
+            y: 0.,
+            w: 3.,
+            h: 1.,
+        };
+        let left_edge = |delta: (f64, f64)| {
+            let center = filled_display_center(rect, (100., 200.), delta);
+            assert!((center.y - 0.5).abs() < 1e-9, "no room to move up or down");
+            center.x - 1.5
+        };
+        assert!((left_edge((50., 30.)) + 0.5).abs() < 1e-9);
+        assert!(left_edge((900., 0.)).abs() < 1e-9);
+        assert!((left_edge((-900., 0.)) + 2.).abs() < 1e-9);
     }
 
     #[test]

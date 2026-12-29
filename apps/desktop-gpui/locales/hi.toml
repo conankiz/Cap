@@ -3617,16 +3617,10 @@ hint = "अपनी टाइमलाइन में जोड़ने क�
 [editor.window.aspect]
 auto = "ऑटो"
 classic = "क्लासिक"
-classic_ratio = "क्लासिक ⋅4:3"
 square = "वर्ग"
-square_ratio = "वर्ग ⋅1:1"
 tall = "लंबा"
-tall_ratio = "लंबा ⋅3:4"
-tooltip = "आस्पेक्ट रेशियो"
 vertical = "वर्टिकल"
-vertical_ratio = "वर्टिकल ⋅9:16"
 wide = "वाइड"
-wide_ratio = "वाइड ⋅16:9"
 
 [editor.window.audio_import]
 copy_failed = "ऑडियो फ़ाइल कॉपी नहीं हो सकी: {error}"
@@ -3871,6 +3865,25 @@ split = "विभाजित करें"
 split_tooltip = "विभाजित करने के लिए किसी सेगमेंट पर क्लिक करें। खत्म करने के लिए Esc दबाएँ।"
 zoom_in = "ज़ूम इन"
 zoom_out = "ज़ूम आउट"
+
+[editor.window.video_size]
+auto = "रिकॉर्डिंग के जैसा"
+check_blurs = "जाँच लें कि ब्लर अब भी सही हिस्सों को ढक रहे हैं।"
+fill = "भरें"
+fill_hint = "रिकॉर्डिंग पूरे फ़्रेम को भरती है और किनारे कट जाते हैं। दिखने वाला हिस्सा चुनने के लिए उसे प्रीव्यू में खींचें।"
+fit = "फ़िट करें"
+fit_hint = "पूरी रिकॉर्डिंग दिखती है और उसके आसपास बैकग्राउंड रहता है।"
+heading = "वीडियो का आकार"
+height = "ऊँचाई"
+horizontal = "हॉरिज़ॉन्टल"
+large = "{ratio} बड़ा"
+lock_ratio = "अनुपात लॉक करें"
+shapes_outside = "कुछ आकृतियाँ अब फ़्रेम के बाहर हैं। उन्हें वापस लाने के लिए रिकॉर्डिंग को खींचें।"
+small = "{ratio} छोटा"
+square = "वर्गाकार"
+unlock_ratio = "अनुपात अनलॉक करें"
+vertical = "वर्टिकल"
+width = "चौड़ाई"
 
 [editor.window.zoom_lane]
 generate = "बनाएँ"

@@ -3617,16 +3617,10 @@ hint = "タイムラインに追加するトラックを選んでください。
 [editor.window.aspect]
 auto = "自動"
 classic = "クラシック"
-classic_ratio = "クラシック ⋅4:3"
 square = "正方形"
-square_ratio = "正方形 ⋅1:1"
 tall = "縦長"
-tall_ratio = "縦長 ⋅3:4"
-tooltip = "アスペクト比"
 vertical = "縦"
-vertical_ratio = "縦 ⋅9:16"
 wide = "ワイド"
-wide_ratio = "ワイド ⋅16:9"
 
 [editor.window.audio_import]
 copy_failed = "音声ファイルをコピーできませんでした：{error}"
@@ -3871,6 +3865,25 @@ split = "分割"
 split_tooltip = "セグメントをクリックして分割します。Escで終了します。"
 zoom_in = "ズームイン"
 zoom_out = "ズームアウト"
+
+[editor.window.video_size]
+auto = "録画と同じ"
+check_blurs = "ぼかしが必要な部分をまだ隠しているか確認してください。"
+fill = "全体に表示"
+fill_hint = "録画がフレーム全体を覆い、両端は切り取られます。プレビューでドラッグして表示する部分を選べます。"
+fit = "収める"
+fit_hint = "録画全体が表示され、周りに背景が見えます。"
+heading = "動画のサイズ"
+height = "高さ"
+horizontal = "横"
+large = "{ratio} 大"
+lock_ratio = "比率を固定"
+shapes_outside = "一部の図形がフレームの外に出ました。録画をドラッグすると戻せます。"
+small = "{ratio} 小"
+square = "正方形"
+unlock_ratio = "比率の固定を解除"
+vertical = "縦"
+width = "幅"
 
 [editor.window.zoom_lane]
 generate = "生成"

@@ -7,6 +7,10 @@ use cap_project::{
 use crate::{MaskRenderMode, PreparedMask};
 
 const MASK_EFFECT_BASE_HEIGHT: f32 = 1080.0;
+/// How many canvases beyond the edge a mask may sit. On a canvas the recording
+/// fills, a mask over a part that is cut off stays out there with it.
+const MASK_REACH: f64 = 64.0;
+const MASK_MAX_SIZE: f64 = 64.0;
 /// A sensitive mask's effect is sized from its box's shorter side as well as
 /// from the chosen amount.
 const BLUR_SIGMA_PER_SHORT_SIDE: f32 = 0.38;
@@ -127,7 +131,10 @@ pub fn interpolate_masks(
             }
         };
 
-        let clamped_size = XY::new(size.x.clamp(0.01, 2.0), size.y.clamp(0.01, 2.0));
+        let clamped_size = XY::new(
+            size.x.clamp(0.01, MASK_MAX_SIZE),
+            size.y.clamp(0.01, MASK_MAX_SIZE),
+        );
 
         let min_axis = clamped_size.x.min(clamped_size.y).abs();
         let segment_feather = if sensitive {
@@ -152,12 +159,12 @@ pub fn interpolate_masks(
         prepared.push(PreparedMask {
             track: segment.track,
             center: XY::new(
-                position.x.clamp(0.0, 1.0) as f32,
-                position.y.clamp(0.0, 1.0) as f32,
+                position.x.clamp(-MASK_REACH, 1.0 + MASK_REACH) as f32,
+                position.y.clamp(-MASK_REACH, 1.0 + MASK_REACH) as f32,
             ),
             size: XY::new(
-                drawn_size.x.clamp(0.0, 4.0) as f32,
-                drawn_size.y.clamp(0.0, 4.0) as f32,
+                drawn_size.x.clamp(0.0, 2.0 * MASK_MAX_SIZE) as f32,
+                drawn_size.y.clamp(0.0, 2.0 * MASK_MAX_SIZE) as f32,
             ),
             feather,
             opacity: opacity as f32,

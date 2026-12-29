@@ -2423,6 +2423,7 @@ impl PartialEq for ProgressiveRenderKey {
 fn audio_project_key(project: &ProjectConfiguration) -> Option<Vec<u8>> {
     let ProjectConfiguration {
         aspect_ratio: _,
+        canvas_size: _,
         background: _,
         camera: _,
         audio,

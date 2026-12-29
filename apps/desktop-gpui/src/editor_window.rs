@@ -80,6 +80,7 @@ use crate::{
 };
 
 mod blank_start;
+mod canvas_size;
 mod canvas_view;
 mod clip_reorder;
 mod detached_timeline;
@@ -2397,6 +2398,7 @@ pub struct EditorWindow {
     text_menu: Option<OpenTextMenu>,
     text_style_clipboard: Option<crate::editor_panels::TextStyle>,
     frame_controls: frame::FrameControls,
+    canvas_controls: canvas_size::CanvasControls,
     add_track: Option<AddTrackMenu>,
     add_track_opens: usize,
     voiceover: Option<voiceover::Voiceover>,
@@ -2797,7 +2799,6 @@ fn clip_menu_row(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ToolbarMenu {
-    AspectRatio,
     PreviewSpeed,
     CaptionDownload,
     AddClips,
@@ -3180,6 +3181,7 @@ impl EditorWindow {
             text_menu: None,
             text_style_clipboard: None,
             frame_controls: frame::FrameControls::default(),
+            canvas_controls: canvas_size::CanvasControls::default(),
             add_track: None,
             add_track_opens: 0,
             voiceover: None,
@@ -5277,6 +5279,11 @@ impl EditorWindow {
             cx.stop_propagation();
             return;
         }
+        if self.canvas_controls_open() && event.keystroke.key == "escape" {
+            self.close_canvas_controls(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         // Crop mode first. It takes Escape and the four arrows and lets
         // **everything else through**, which is what the source does: the
         // dialog is a Kobalte modal but `useEditorShortcuts` and the
@@ -5650,6 +5657,7 @@ impl EditorWindow {
                     || self.key_prompt.is_some()
                     || self.camera3d_picker
                     || self.frame_controls.is_open()
+                    || self.canvas_controls_open()
                 {
                     return;
                 }
@@ -9908,41 +9916,6 @@ impl EditorWindow {
 
     fn toolbar_menu_items(&self, kind: ToolbarMenu) -> Vec<ui::MenuItem> {
         match kind {
-            ToolbarMenu::AspectRatio => {
-                type Label = fn() -> &'static str;
-                const OPTIONS: &[(Option<cap_project::AspectRatio>, Label)] = &[
-                    (None, tr::editor::window::aspect::auto),
-                    (
-                        Some(cap_project::AspectRatio::Wide),
-                        tr::editor::window::aspect::wide_ratio,
-                    ),
-                    (
-                        Some(cap_project::AspectRatio::Vertical),
-                        tr::editor::window::aspect::vertical_ratio,
-                    ),
-                    (
-                        Some(cap_project::AspectRatio::Square),
-                        tr::editor::window::aspect::square_ratio,
-                    ),
-                    (
-                        Some(cap_project::AspectRatio::Classic),
-                        tr::editor::window::aspect::classic_ratio,
-                    ),
-                    (
-                        Some(cap_project::AspectRatio::Tall),
-                        tr::editor::window::aspect::tall_ratio,
-                    ),
-                ];
-                OPTIONS
-                    .iter()
-                    .map(|(value, label)| {
-                        ui::MenuItem::new(
-                            label(),
-                            aspect_ratio_eq(value, &self.project.aspect_ratio),
-                        )
-                    })
-                    .collect()
-            }
             ToolbarMenu::PreviewSpeed => cap_editor::PreviewSpeed::ALL
                 .iter()
                 .map(|speed| ui::MenuItem::new(speed.label(), *speed == self.preview_speed))
@@ -10076,26 +10049,6 @@ impl EditorWindow {
     ) {
         self.toolbar_menu = None;
         match kind {
-            ToolbarMenu::AspectRatio => {
-                const OPTIONS: [Option<cap_project::AspectRatio>; 6] = [
-                    None,
-                    Some(cap_project::AspectRatio::Wide),
-                    Some(cap_project::AspectRatio::Vertical),
-                    Some(cap_project::AspectRatio::Square),
-                    Some(cap_project::AspectRatio::Classic),
-                    Some(cap_project::AspectRatio::Tall),
-                ];
-                let Some(next) = OPTIONS.get(index).cloned() else {
-                    return;
-                };
-                self.edit_project("aspect-ratio", window, cx, move |project| {
-                    if aspect_ratio_eq(&project.aspect_ratio, &next) {
-                        return false;
-                    }
-                    project.aspect_ratio = next;
-                    true
-                });
-            }
             ToolbarMenu::PreviewSpeed => {
                 if let Some(speed) = cap_editor::PreviewSpeed::ALL.get(index) {
                     self.set_preview_speed(*speed, window, cx);
@@ -10126,7 +10079,6 @@ impl EditorWindow {
         Some(
             ui::Menu::editor(&self.theme, "toolbar-menu", items, &menu.state)
                 .min_width(match kind {
-                    ToolbarMenu::AspectRatio => px(200.),
                     ToolbarMenu::PreviewSpeed => px(96.),
                     ToolbarMenu::CaptionDownload => px(160.),
                     ToolbarMenu::AddClips => px(180.),
@@ -10213,6 +10165,7 @@ impl EditorWindow {
             || self.audio_picker.is_some()
             || self.camera3d_picker
             || self.frame_controls.is_open()
+            || self.canvas_controls_open()
     }
 
     fn step_preview_speed(&mut self, faster: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -14041,30 +13994,7 @@ impl EditorWindow {
             .items_center()
             .gap(px(2.))
             .flex_none()
-            .child(
-                ui::EditorButton::plain(&theme, "aspect-ratio")
-                    .text(&theme)
-                    .left_icon("icons/layout.svg")
-                    .when(labelled, |button| {
-                        button.label(Self::aspect_ratio_label(
-                            self.preparing_seed
-                                .as_ref()
-                                .map_or(&self.project, |seed| &seed.project)
-                                .aspect_ratio
-                                .as_ref(),
-                        ))
-                    })
-                    .tooltip(&theme, tr::editor::window::aspect::tooltip())
-                    .disabled(!self.project_ready())
-                    .pressed(
-                        self.toolbar_menu
-                            .as_ref()
-                            .is_some_and(|menu| menu.kind == ToolbarMenu::AspectRatio),
-                    )
-                    .on_open(cx.listener(|this, bounds: &Bounds<Pixels>, window, cx| {
-                        this.open_toolbar_menu(ToolbarMenu::AspectRatio, *bounds, window, cx);
-                    })),
-            )
+            .child(self.render_canvas_button(labelled, cx))
             // `EditorButton tooltipText="Crop Video"` (`Player.tsx:293-299`)
             // -> `cropDialogHandler`.
             .child(
@@ -16039,6 +15969,7 @@ impl Render for EditorWindow {
             this.sync_picker_hex(window, cx);
         });
         self.prepare_frame_fields(window, cx);
+        self.prepare_canvas_fields(window, cx);
         self.sync_crop_container(window);
         self.sidebar.release_retired_images(window);
         let theme = self.theme;
@@ -16394,6 +16325,7 @@ impl Render for EditorWindow {
             .children(self.render_menu_bar_popover(window, cx))
             .children(menus.then(|| self.render_text_menu(cx)).flatten())
             .children(self.render_frame_controls(window, cx))
+            .children(self.render_canvas_controls(window, cx))
             .children(menus.then(|| self.render_add_track_popover(cx)).flatten())
             .children(self.render_shape_tool_popover(cx))
             .children(menus.then(|| self.render_clip_speed_popover(cx)).flatten())
@@ -16503,17 +16435,6 @@ fn import_audio_file(
         name: display_name,
         duration: probe_audio_duration(&dest),
     })
-}
-
-fn aspect_ratio_eq(
-    left: &Option<cap_project::AspectRatio>,
-    right: &Option<cap_project::AspectRatio>,
-) -> bool {
-    match (left, right) {
-        (None, None) => true,
-        (Some(left), Some(right)) => std::mem::discriminant(left) == std::mem::discriminant(right),
-        _ => false,
-    }
 }
 
 fn non_clip_split_preview(

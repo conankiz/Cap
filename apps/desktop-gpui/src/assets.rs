@@ -425,6 +425,7 @@ mod tests {
         include_str!("editor_window/markers.rs"),
         include_str!("editor_window/timeline_tools.rs"),
         include_str!("editor_window/enhance.rs"),
+        include_str!("editor_window/canvas_size.rs"),
         include_str!("editor_window/canvas_view.rs"),
         // The timeline's nine track glyphs and its scene-mode icons are named
         // in the strip's own module, not in the window that hosts it.

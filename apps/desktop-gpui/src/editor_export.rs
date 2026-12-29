@@ -451,6 +451,8 @@ pub struct ExportUi {
 pub(crate) struct ExportSource {
     pub size: Option<XY<u32>>,
     pub fps: Option<u32>,
+    /// The exact size the project asks for, which the export then uses.
+    pub canvas: Option<XY<u32>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -755,8 +757,30 @@ impl ExportUi {
             .unwrap_or_else(|| self.compression.bits_per_pixel())
     }
 
+    /// The size the video has to fit in. A project with a size of its own is
+    /// exported at exactly that, except where a format caps it.
+    fn output_box(&self) -> (u32, u32) {
+        let Some(canvas) = self.source.canvas else {
+            return self.resolution.size();
+        };
+        let (width, height) = (f64::from(canvas.x), f64::from(canvas.y));
+        let cap = if self.cursor_only || self.format == ExportFormatKind::Gif {
+            let (long, short) = ExportResolution::P1080.size();
+            (f64::from(long) / width.max(height))
+                .min(f64::from(short) / width.min(height))
+                .min(1.)
+        } else {
+            1.
+        };
+        let size = cap_project::CanvasSize::new(
+            (width * cap).round() as u32,
+            (height * cap).round() as u32,
+        );
+        (size.width, size.height)
+    }
+
     fn estimate_settings(&self) -> ExportSettings {
-        let (width, height) = self.resolution.size();
+        let (width, height) = self.output_box();
         let resolution_base = XY::new(width, height);
         if self.cursor_only {
             ExportSettings::Mov(MovExportSettings {
@@ -1131,7 +1155,7 @@ impl EditorWindow {
         ui.format = ExportFormatKind::Mp4;
         ui.cursor_only = false;
         self.normalize_export_options(&mut ui);
-        let (width, height) = ui.resolution.size();
+        let (width, height) = ui.output_box();
         let mut project = self.project.clone();
         project.screen_enhancement = screen_enhancement(ui.enhance_quality);
         crate::frame_image::StillSettings {
@@ -1147,15 +1171,7 @@ impl EditorWindow {
             return ExportSource::default();
         };
         let segments = &summary.recordings.segments;
-        let size = segments.first().map(|segment| {
-            let options = cap_rendering::RenderOptions {
-                camera_size: segment
-                    .camera
-                    .as_ref()
-                    .map(|camera| XY::new(camera.width, camera.height)),
-                screen_size: XY::new(segment.display.width, segment.display.height),
-                preserve_screen_alpha: false,
-            };
+        let size = self.canvas_render_options().map(|options| {
             let (width, height) =
                 cap_rendering::ProjectUniforms::get_base_size(&options, &self.project);
             XY::new(width, height)
@@ -1172,7 +1188,11 @@ impl EditorWindow {
             }),
             !self.project.camera.hide,
         );
-        ExportSource { size, fps }
+        ExportSource {
+            size,
+            fps,
+            canvas: self.project.canvas_size.map(|canvas| canvas.size()),
+        }
     }
 
     pub(crate) fn normalize_loaded_export_options(&mut self) {
@@ -1220,7 +1240,7 @@ impl EditorWindow {
         let estimate_turbo = ui.turbo;
         let estimate_instance = instance.clone();
         let estimate_project = project.clone();
-        let (width, height) = ui.resolution.size();
+        let (width, height) = ui.output_box();
         let settings = ExportPreviewSettings {
             fps: ui.fps,
             resolution_base: XY::new(width, height),
@@ -1394,7 +1414,7 @@ impl EditorWindow {
         let format = ui.format;
         let cursor_only = ui.cursor_only;
         let fps = ui.fps;
-        let (width, height) = ui.resolution.size();
+        let (width, height) = ui.output_box();
         let compression = ui.compression;
         let custom_bpp = ui.custom_bpp;
         let gif_quality = ui.gif_quality.settings();
@@ -2177,7 +2197,7 @@ impl EditorWindow {
         let format = ui.format;
         let cursor_only = ui.cursor_only;
         let fps = ui.fps;
-        let (width, height) = ui.resolution.size();
+        let (width, height) = ui.output_box();
         let compression = ui.compression;
         let custom_bpp = ui.custom_bpp;
         let gif_quality = ui.gif_quality.settings();
@@ -3740,6 +3760,20 @@ impl EditorWindow {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = self.theme;
+        if ui.source.canvas.is_some() {
+            let (width, height) = ui.output_box();
+            return self
+                .export_section(tr::editor::export::section::resolution())
+                .child(
+                    ui::SegmentedControl::editor(
+                        &theme,
+                        "export-resolution",
+                        vec![ui::SegmentOption::new(format!("{width} × {height}"), true)],
+                    )
+                    .stretch()
+                    .item_height(px(SEGMENT_HEIGHT)),
+                );
+        }
         let resolutions = resolutions.to_vec();
         self.export_section(tr::editor::export::section::resolution())
             .child(
@@ -5426,6 +5460,7 @@ mod tests {
         ui.source = ExportSource {
             size: Some(XY::new(width, height)),
             fps: Some(fps),
+            canvas: None,
         };
         normalize_export_options(&mut ui, false);
         ui
@@ -5433,6 +5468,21 @@ mod tests {
 
     fn chosen(ui: &ExportUi) -> (ExportResolution, u32) {
         (ui.resolution, ui.fps)
+    }
+
+    #[test]
+    fn a_project_with_its_own_size_is_exported_at_it() {
+        let mut ui = new_export(1920, 1080, 60);
+        ui.source.canvas = Some(XY::new(1080, 1920));
+        assert_eq!(ui.output_box(), (1080, 1920));
+        ui.source.canvas = Some(XY::new(3840, 2160));
+        assert_eq!(ui.output_box(), (3840, 2160));
+        ui.format = ExportFormatKind::Gif;
+        assert_eq!(ui.output_box(), (1920, 1080));
+        ui.source.canvas = Some(XY::new(600, 750));
+        assert_eq!(ui.output_box(), (600, 750));
+        ui.source.canvas = None;
+        assert_eq!(ui.output_box(), ui.resolution.size());
     }
 
     #[test]
@@ -5545,6 +5595,7 @@ mod tests {
         ui.source = ExportSource {
             size: Some(XY::new(3840, 2160)),
             fps: Some(60),
+            canvas: None,
         };
         normalize_export_options(&mut ui, false);
         assert_eq!(chosen(&ui), (ExportResolution::P720, 30));
@@ -5556,6 +5607,7 @@ mod tests {
         reopened.source = ExportSource {
             size: Some(XY::new(1280, 720)),
             fps: Some(30),
+            canvas: None,
         };
         normalize_export_options(&mut reopened, false);
         assert_eq!(chosen(&reopened), (ExportResolution::P4k, 60));
@@ -5580,6 +5632,7 @@ mod tests {
         second.source = ExportSource {
             size: Some(XY::new(1280, 720)),
             fps: Some(30),
+            canvas: None,
         };
         normalize_export_options(&mut second, false);
         assert_eq!(chosen(&second), (ExportResolution::P720, 30));
@@ -5590,6 +5643,7 @@ mod tests {
         third.source = ExportSource {
             size: Some(XY::new(1280, 720)),
             fps: Some(60),
+            canvas: None,
         };
         normalize_export_options(&mut third, false);
         assert_eq!(chosen(&third), (ExportResolution::P720, 30));

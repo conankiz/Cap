@@ -24,6 +24,8 @@ pub(super) fn is_editor_shell_surface_key(key: &str) -> bool {
 }
 
 const FORMATTED: &[&str] = &[
+    "editor.window.video_size.large",
+    "editor.window.video_size.small",
     "editor.timeline.track.numbered",
     "editor.library.delete_confirm",
     "editor.library.editing",
@@ -1314,20 +1316,47 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         ),
         (tr::editor::window::aspect::auto(), "Auto"),
         (tr::editor::window::aspect::classic(), "Classic"),
-        (tr::editor::window::aspect::classic_ratio(), "Classic ⋅4:3"),
         (tr::editor::window::aspect::square(), "Square"),
-        (tr::editor::window::aspect::square_ratio(), "Square ⋅1:1"),
         (tr::editor::window::aspect::tall(), "Tall"),
-        (tr::editor::window::aspect::tall_ratio(), "Tall ⋅3:4"),
-        (tr::editor::window::aspect::tooltip(), "Aspect ratio"),
         (tr::editor::window::aspect::vertical(), "Vertical"),
-        (
-            tr::editor::window::aspect::vertical_ratio(),
-            "Vertical ⋅9:16",
-        ),
         (tr::editor::window::aspect::wide(), "Wide"),
-        (tr::editor::window::aspect::wide_ratio(), "Wide ⋅16:9"),
         (tr::editor::window::audio_filter(), "Audio"),
+        (
+            tr::editor::window::video_size::auto(),
+            "Same as the recording",
+        ),
+        (
+            tr::editor::window::video_size::check_blurs(),
+            "Check that your blurs still cover what they should.",
+        ),
+        (tr::editor::window::video_size::fill(), "Fill"),
+        (
+            tr::editor::window::video_size::fill_hint(),
+            "The recording covers the whole frame and its sides are cut off. Drag it in the preview to choose the part to show.",
+        ),
+        (tr::editor::window::video_size::fit(), "Fit"),
+        (
+            tr::editor::window::video_size::fit_hint(),
+            "The whole recording stays visible, with the background around it.",
+        ),
+        (tr::editor::window::video_size::heading(), "Video size"),
+        (tr::editor::window::video_size::height(), "Height"),
+        (tr::editor::window::video_size::horizontal(), "Horizontal"),
+        (
+            tr::editor::window::video_size::lock_ratio(),
+            "Lock the ratio",
+        ),
+        (
+            tr::editor::window::video_size::shapes_outside(),
+            "Some shapes are now outside the frame. Drag the recording to bring them back.",
+        ),
+        (tr::editor::window::video_size::square(), "Square"),
+        (
+            tr::editor::window::video_size::unlock_ratio(),
+            "Unlock the ratio",
+        ),
+        (tr::editor::window::video_size::vertical(), "Vertical"),
+        (tr::editor::window::video_size::width(), "Width"),
         (
             tr::editor::window::audio_import::no_extension(),
             "Audio file has no extension",

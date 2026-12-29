@@ -44,6 +44,31 @@ pub enum AspectRatio {
 const EXACT_ASPECT_RATIO_KEY: &str = "aspectRatioExact";
 
 impl AspectRatio {
+    pub const ALL: [Self; 8] = [
+        Self::Wide,
+        Self::Vertical,
+        Self::Square,
+        Self::Classic,
+        Self::Tall,
+        Self::FiveByFour,
+        Self::ThreeByTwo,
+        Self::FourByFive,
+    ];
+
+    /// Width over height.
+    pub fn value(&self) -> f64 {
+        match self {
+            Self::Square => 1.0,
+            Self::Wide => 16.0 / 9.0,
+            Self::Vertical => 9.0 / 16.0,
+            Self::Classic => 4.0 / 3.0,
+            Self::Tall => 3.0 / 4.0,
+            Self::FiveByFour => 5.0 / 4.0,
+            Self::ThreeByTwo => 3.0 / 2.0,
+            Self::FourByFive => 4.0 / 5.0,
+        }
+    }
+
     /// One of the five ratios every Cap version can read.
     pub fn is_legacy(&self) -> bool {
         matches!(
@@ -3914,6 +3939,14 @@ pub struct OverlayTrack {
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectConfiguration {
     pub aspect_ratio: Option<AspectRatio>,
+    /// The video's exact size. Set it with
+    /// [`ProjectConfiguration::set_canvas_size`], which keeps `aspect_ratio`
+    /// the nearest ratio to it.
+    #[serde(
+        deserialize_with = "lenient_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub canvas_size: Option<crate::CanvasSize>,
     pub background: BackgroundConfiguration,
     pub camera: Camera,
     pub audio: AudioConfiguration,
@@ -4051,6 +4084,7 @@ impl Default for ProjectConfiguration {
     fn default() -> Self {
         Self {
             aspect_ratio: Default::default(),
+            canvas_size: None,
             background: Default::default(),
             camera: Default::default(),
             audio: Default::default(),
@@ -4482,6 +4516,9 @@ impl ProjectConfiguration {
             .and_then(|value| serde_json::from_value::<AspectRatio>(value).ok())
         {
             config.aspect_ratio = Some(exact);
+        }
+        if let Some(canvas) = config.canvas_size {
+            config.aspect_ratio = Some(canvas.nearest_ratio());
         }
         let cursor_motion_blur = config.cursor.motion_blur.clamp(0.0, 1.0);
         let screen_motion_blur = config.screen_motion_blur.clamp(0.0, 1.0);

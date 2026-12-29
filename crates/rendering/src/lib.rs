@@ -4166,6 +4166,9 @@ const FLOATING_ROUNDING_FRAC: f32 = 0.028;
 
 const SCREEN_MAX_PADDING: f64 = 0.4;
 const MAX_OUTPUT_DIMENSION: u32 = 8192;
+/// How far past its own size a recording on a filled canvas has to be zoomed
+/// before the zoom's target is brought all the way to the middle.
+const ZOOM_IN_VIEW_AMOUNT: f64 = 0.4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct NotchPlacement {
@@ -4503,16 +4506,97 @@ impl ProjectUniforms {
         (output_size - content) / 2.0
     }
 
-    fn aspect_ratio_value(aspect: &AspectRatio) -> f64 {
-        match aspect {
-            AspectRatio::Square => 1.0,
-            AspectRatio::Wide => 16.0 / 9.0,
-            AspectRatio::Vertical => 9.0 / 16.0,
-            AspectRatio::Classic => 4.0 / 3.0,
-            AspectRatio::Tall => 3.0 / 4.0,
-            AspectRatio::FiveByFour => 5.0 / 4.0,
-            AspectRatio::ThreeByTwo => 3.0 / 2.0,
-            AspectRatio::FourByFive => 4.0 / 5.0,
+    /// The width over height the project asks for, `None` when it takes the
+    /// recording's own shape.
+    fn target_aspect(project: &ProjectConfiguration) -> Option<f64> {
+        project
+            .canvas_size
+            .map(|canvas| canvas.aspect())
+            .or_else(|| project.aspect_ratio.as_ref().map(AspectRatio::value))
+    }
+
+    fn fills_canvas(project: &ProjectConfiguration) -> bool {
+        project.canvas_size.is_some_and(|canvas| canvas.fill)
+    }
+
+    /// Where the recording sits on the project's canvas at rest, for moving
+    /// overlays along when the canvas changes.
+    pub fn canvas_placement(
+        options: &RenderOptions,
+        project: &ProjectConfiguration,
+    ) -> cap_project::CanvasPlacement {
+        let layout = |project: &ProjectConfiguration| {
+            let (width, height) = Self::get_base_size(options, project);
+            let resolution = project
+                .canvas_size
+                .map_or(XY::new(width, height), |canvas| canvas.size());
+            let output = Self::get_output_size(options, project, resolution);
+            let output = XY::new(f64::from(output.0), f64::from(output.1));
+            let layout = Self::display_layout(options, project, resolution, options.screen_size);
+            (layout.content_offset / output, layout.content_size / output)
+        };
+        let (origin, size) = layout(project);
+        let fill = Self::fills_canvas(project);
+        let fitted = if fill {
+            let mut fitted = project.clone();
+            fitted.canvas_size = fitted.canvas_size.map(|canvas| canvas.with_fill(false));
+            layout(&fitted).1
+        } else {
+            size
+        };
+        cap_project::CanvasPlacement {
+            origin,
+            size,
+            fitted,
+            fill,
+        }
+    }
+
+    /// A zoom keeps its target at the same fraction of the recording, which on
+    /// a filled canvas can be a part that is cut off. This slides the zoomed
+    /// recording so the target comes to the middle of the canvas, or as near
+    /// as it can with the canvas still covered.
+    fn zoom_in_view(
+        project: &ProjectConfiguration,
+        zoom: InterpolatedZoom,
+        layout: &DisplayLayout,
+        output_size: XY<f64>,
+    ) -> InterpolatedZoom {
+        if !Self::fills_canvas(project) {
+            return zoom;
+        }
+        let shift = |start: f64, end: f64, offset: f64, size: f64, output: f64| {
+            let amount = end - start;
+            if amount <= 1.0 + 1e-6 || size <= 1.0 || size <= output + 0.5 {
+                return 0.0;
+            }
+            let focus = start / (1.0 - amount);
+            let length = size * amount;
+            let resting = offset + start * size;
+            let centered = (output / 2.0 - focus * length).clamp(output - length, 0.0);
+            let progress = ((amount - 1.0) / ZOOM_IN_VIEW_AMOUNT).clamp(0.0, 1.0);
+            (centered - resting) * progress / size
+        };
+        let (top_left, bottom_right) = (zoom.bounds.top_left, zoom.bounds.bottom_right);
+        let shift = XY::new(
+            shift(
+                top_left.x,
+                bottom_right.x,
+                layout.content_offset.x,
+                layout.content_size.x,
+                output_size.x,
+            ),
+            shift(
+                top_left.y,
+                bottom_right.y,
+                layout.content_offset.y,
+                layout.content_size.y,
+                output_size.y,
+            ),
+        );
+        InterpolatedZoom {
+            t: zoom.t,
+            bounds: SegmentBounds::new(top_left + shift, bottom_right + shift),
         }
     }
 
@@ -4560,40 +4644,19 @@ impl ProjectUniforms {
     pub fn get_base_size(options: &RenderOptions, project: &ProjectConfiguration) -> (u32, u32) {
         let crop = Self::get_crop(options, project);
         if let Some(ratio) = Self::even_padding_ratio(project) {
-            let aspect = project.aspect_ratio.as_ref().map(Self::aspect_ratio_value);
+            let aspect = Self::target_aspect(project);
             return Self::even_base_size(&crop, aspect, ratio);
         }
         let padding_factor = Self::auto_padding_factor(project);
 
-        match &project.aspect_ratio {
+        match Self::target_aspect(project) {
             None => {
                 let scale = 1.0 + padding_factor * 2.0;
                 let width = ((crop.size.x as f64 * scale) as u32).saturating_add(1) & !1;
                 let height = ((crop.size.y as f64 * scale) as u32).saturating_add(1) & !1;
                 (width, height)
             }
-            Some(AspectRatio::Square) => Self::fixed_aspect_base_size(&crop, 1.0, padding_factor),
-            Some(AspectRatio::Wide) => {
-                Self::fixed_aspect_base_size(&crop, 16.0 / 9.0, padding_factor)
-            }
-            Some(AspectRatio::Vertical) => {
-                Self::fixed_aspect_base_size(&crop, 9.0 / 16.0, padding_factor)
-            }
-            Some(AspectRatio::Classic) => {
-                Self::fixed_aspect_base_size(&crop, 4.0 / 3.0, padding_factor)
-            }
-            Some(AspectRatio::Tall) => {
-                Self::fixed_aspect_base_size(&crop, 3.0 / 4.0, padding_factor)
-            }
-            Some(AspectRatio::FiveByFour) => {
-                Self::fixed_aspect_base_size(&crop, 5.0 / 4.0, padding_factor)
-            }
-            Some(AspectRatio::ThreeByTwo) => {
-                Self::fixed_aspect_base_size(&crop, 3.0 / 2.0, padding_factor)
-            }
-            Some(AspectRatio::FourByFive) => {
-                Self::fixed_aspect_base_size(&crop, 4.0 / 5.0, padding_factor)
-            }
+            Some(aspect) => Self::fixed_aspect_base_size(&crop, aspect, padding_factor),
         }
     }
 
@@ -4602,7 +4665,10 @@ impl ProjectUniforms {
         project: &ProjectConfiguration,
         resolution_base: XY<u32>,
     ) -> (u32, u32) {
-        let (base_width, base_height) = Self::get_base_size(options, project);
+        let (base_width, base_height) = project.canvas_size.map_or_else(
+            || Self::get_base_size(options, project),
+            |canvas| (canvas.width, canvas.height),
+        );
 
         let width_scale = resolution_base.x as f32 / base_width as f32;
         let height_scale = resolution_base.y as f32 / base_height as f32;
@@ -4736,13 +4802,25 @@ impl ProjectUniforms {
             (outer_offset, outer_size, content_offset, content_size)
         };
 
+        let covers = |offset: f64, size: f64, output: f64, center: f64| {
+            let resting = offset + size / 2.0;
+            let slack = ((size - output) / 2.0).max(0.0);
+            let wanted = center * output - resting;
+            wanted.clamp(-slack, slack)
+        };
         // The center may sit anywhere in-frame, so the display can overhang
         // the edges (revealing background) but can never be dragged fully
-        // out of view.
+        // out of view. A filled canvas stays covered instead.
         let delta = project
             .background
             .display_position
             .map(|position| {
+                if Self::fills_canvas(project) {
+                    return XY::new(
+                        covers(outer_offset.x, outer_size.x, output_size.x, position.x),
+                        covers(outer_offset.y, outer_size.y, output_size.y, position.y),
+                    );
+                }
                 XY::new(
                     (position.x.clamp(0.0, 1.0) - 0.5) * output_size.x,
                     (position.y.clamp(0.0, 1.0) - 0.5) * output_size.y,
@@ -4768,13 +4846,22 @@ impl ProjectUniforms {
         let output_size = XY::new(output_size.0 as f64, output_size.1 as f64);
         let crop = Self::get_crop(options, project);
 
+        if Self::fills_canvas(project) {
+            let cover = if cropped_aspect <= output_size.x / output_size.y {
+                XY::new(output_size.x, output_size.x / cropped_aspect)
+            } else {
+                XY::new(output_size.y * cropped_aspect, output_size.y)
+            };
+            return Coord::new((output_size - cover) / 2.0);
+        }
+
         if let Some(ratio) = Self::even_padding_ratio(project) {
             let (base_w, base_h) = Self::get_base_size(options, project);
             let output_scale = f64::min(
                 output_size.x / f64::max(base_w as f64, 1.0),
                 output_size.y / f64::max(base_h as f64, 1.0),
             );
-            let aspect = project.aspect_ratio.as_ref().map(Self::aspect_ratio_value);
+            let aspect = Self::target_aspect(project);
             return Coord::new(Self::even_display_offset(
                 output_size,
                 &crop,
@@ -4785,7 +4872,7 @@ impl ProjectUniforms {
             ));
         }
 
-        if project.aspect_ratio.is_none() {
+        if Self::target_aspect(project).is_none() {
             let (base_w, base_h) = Self::get_base_size(options, project);
             let output_scale = f64::min(
                 output_size.x / f64::max(base_w as f64, 1.0),
@@ -5380,7 +5467,9 @@ impl ProjectUniforms {
                 InterpolatedZoom::default(),
             )
         } else {
-            (zoom, prev_zoom, motion_prev_zoom)
+            let output = XY::new(f64::from(output_size.0), f64::from(output_size.1));
+            let in_view = |zoom| Self::zoom_in_view(project, zoom, &display_layout, output);
+            (in_view(zoom), in_view(prev_zoom), in_view(motion_prev_zoom))
         };
 
         // Resolve the side-by-side layout once and share it with the display,
@@ -7090,6 +7179,130 @@ mod tests {
             assert!((copied.content_size.x - resized.content_size.x).abs() < 4.0);
             assert!((copied.content_size.y - resized.content_size.y).abs() < 4.0);
         }
+    }
+
+    fn canvas_project(width: u32, height: u32, fill: bool) -> ProjectConfiguration {
+        let mut project = ProjectConfiguration::default();
+        project.set_canvas_size(Some(
+            cap_project::CanvasSize::new(width, height).with_fill(fill),
+        ));
+        project
+    }
+
+    fn wide_recording() -> RenderOptions {
+        RenderOptions {
+            camera_size: None,
+            screen_size: XY::new(2560, 1440),
+            preserve_screen_alpha: false,
+        }
+    }
+
+    #[test]
+    fn a_canvas_is_exported_at_exactly_its_own_size() {
+        for (width, height) in [
+            (600, 316),
+            (640, 480),
+            (1280, 720),
+            (1920, 1080),
+            (2048, 1080),
+            (2560, 1440),
+            (3840, 2160),
+            (600, 600),
+            (1080, 1080),
+            (600, 750),
+            (1080, 1350),
+            (1080, 1920),
+        ] {
+            for fill in [false, true] {
+                for padding in [0.0, 12.0] {
+                    let mut project = canvas_project(width, height, fill);
+                    project.background.padding = padding;
+                    assert_eq!(
+                        ProjectUniforms::get_output_size(
+                            &wide_recording(),
+                            &project,
+                            XY::new(width, height)
+                        ),
+                        (width, height)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_recording_fits_inside_or_covers_a_vertical_canvas() {
+        let options = wide_recording();
+        let resolution = XY::new(1080, 1920);
+        let layout = |project: &ProjectConfiguration| {
+            ProjectUniforms::display_layout(&options, project, resolution, options.screen_size)
+        };
+        let fit = layout(&canvas_project(1080, 1920, false));
+        assert!((fit.content_size.x - 1080.0).abs() < 1.0);
+        assert!((fit.content_size.y - 607.5).abs() < 1.0);
+        assert!((fit.content_offset.y - 656.25).abs() < 1.0);
+
+        let mut project = canvas_project(1080, 1920, true);
+        for (position, left) in [(None, -1166.7), (Some(9.0), 0.0), (Some(-9.0), -2333.3)] {
+            project.background.display_position = position.map(|x| XY::new(x, 0.9));
+            let fill = layout(&project);
+            assert!((fill.content_size.x - 3413.3).abs() < 1.0);
+            assert!((fill.content_size.y - 1920.0).abs() < 1e-6);
+            assert!((fill.content_offset.x - left).abs() < 1.0, "{position:?}");
+            assert!(fill.content_offset.y.abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_zoom_on_a_filled_canvas_brings_its_target_into_view() {
+        let options = wide_recording();
+        let output = XY::new(1080.0, 1920.0);
+        let project = canvas_project(1080, 1920, true);
+        let layout = ProjectUniforms::display_layout(
+            &options,
+            &project,
+            XY::new(1080, 1920),
+            options.screen_size,
+        );
+        let target_at = |amount: f64, x: f64| {
+            let zoom = InterpolatedZoom {
+                t: 1.0,
+                bounds: SegmentBounds::from_amount_center(amount, XY::new(x, 0.5)),
+            };
+            let zoom = ProjectUniforms::zoom_in_view(&project, zoom, &layout, output);
+            let start = layout.content_offset.x + zoom.bounds.top_left.x * layout.content_size.x;
+            let end = layout.content_offset.x + zoom.bounds.bottom_right.x * layout.content_size.x;
+            assert!(start <= 1e-6 && end >= output.x - 1e-6, "{amount} {x}");
+            assert!(zoom.bounds.top_left.y <= 1e-9);
+            start + (end - start) * x
+        };
+        for x in [0.2, 0.5, 0.8] {
+            assert!((target_at(2.0, x) - 540.0).abs() < 1e-6, "{x}");
+        }
+        for x in [0.0, 1.0] {
+            assert!((-1e-6..=1080.0 + 1e-6).contains(&target_at(2.0, x)), "{x}");
+        }
+        let mut previous = target_at(1.0, 0.2);
+        for step in 1..=40 {
+            let next = target_at(1.0 + f64::from(step) * 0.025, 0.2);
+            assert!((next - previous).abs() < 80.0, "the target jumps at {step}");
+            previous = next;
+        }
+    }
+
+    #[test]
+    fn a_canvas_placement_describes_the_recording_in_canvas_fractions() {
+        let options = wide_recording();
+        let fit = ProjectUniforms::canvas_placement(&options, &canvas_project(1080, 1920, false));
+        assert!((fit.size.x - 1.0).abs() < 1e-3);
+        assert!((fit.size.y - 0.3164).abs() < 1e-3);
+        assert_eq!(fit.size, fit.fitted);
+        let fill = ProjectUniforms::canvas_placement(&options, &canvas_project(1080, 1920, true));
+        assert!(fill.fill);
+        assert!((fill.size.x - 3.1605).abs() < 1e-3);
+        assert!((fill.fitted.y - fit.size.y).abs() < 1e-9);
+        let plain = ProjectUniforms::canvas_placement(&options, &ProjectConfiguration::default());
+        assert_eq!(plain.size, XY::new(1.0, 1.0));
     }
 
     #[test]

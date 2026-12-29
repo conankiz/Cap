@@ -3619,16 +3619,10 @@ hint = "Choose a track to add to your timeline."
 [editor.window.aspect]
 auto = "Auto"
 classic = "Classic"
-classic_ratio = "Classic ⋅4:3"
 square = "Square"
-square_ratio = "Square ⋅1:1"
 tall = "Tall"
-tall_ratio = "Tall ⋅3:4"
-tooltip = "Aspect ratio"
 vertical = "Vertical"
-vertical_ratio = "Vertical ⋅9:16"
 wide = "Wide"
-wide_ratio = "Wide ⋅16:9"
 
 [editor.window.audio_import]
 copy_failed = "Failed to copy audio file: {error}"
@@ -3873,6 +3867,25 @@ split = "Split"
 split_tooltip = "Click a segment to split. Esc to finish."
 zoom_in = "Zoom in"
 zoom_out = "Zoom out"
+
+[editor.window.video_size]
+auto = "Same as the recording"
+check_blurs = "Check that your blurs still cover what they should."
+fill = { text = "Fill", context = "Beside Fit. How the recording sits in the video's frame." }
+fill_hint = "The recording covers the whole frame and its sides are cut off. Drag it in the preview to choose the part to show."
+fit = { text = "Fit", context = "Beside Fill. How the recording sits in the video's frame." }
+fit_hint = "The whole recording stays visible, with the background around it."
+heading = "Video size"
+height = "Height"
+horizontal = "Horizontal"
+large = { text = "{ratio} large", context = "{ratio} is a ratio such as 1:1. The larger of two video sizes with that ratio." }
+lock_ratio = "Lock the ratio"
+shapes_outside = "Some shapes are now outside the frame. Drag the recording to bring them back."
+small = { text = "{ratio} small", context = "{ratio} is a ratio such as 1:1. The smaller of two video sizes with that ratio." }
+square = "Square"
+unlock_ratio = "Unlock the ratio"
+vertical = "Vertical"
+width = "Width"
 
 [editor.window.zoom_lane]
 generate = "Generate"
