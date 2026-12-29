@@ -2256,6 +2256,14 @@ snap_to_ratios = "Aligner sur les ratios"
 style_changed = "Ce style a changé pendant le recadrage. Annulez puis rouvrez Recadrer."
 title = "Recadrer"
 
+[editor.object_crop]
+clip = "Rogner ce clip"
+done = "Terminer le rognage"
+help = "Faites glisser les bords ou les coins pour masquer l’inutile. Ramenez-les vers l’extérieur pour le rétablir. Entrée ou Échap pour terminer."
+image = "Rogner l’image"
+on = "Activé"
+reset = "Réinitialiser le rognage"
+
 [editor.panel]
 delete = "Supprimer"
 done = "Terminé"
@@ -3587,7 +3595,7 @@ title = "Pauses"
 audio_filter = "Audio"
 audio_segment_changed = "Ce segment audio a changé. Sélectionnez-le et choisissez de nouveau un remplacement."
 crop = "Recadrer"
-crop_tooltip = "Recadrer la vidéo"
+crop_tooltip = "Rogner le clip ou l’image sélectionnés, ou toute la vidéo si rien n’est sélectionné"
 no_room_for_3d_shot = "Plus de place pour un autre plan 3D"
 no_room_for_caption = "Pas de place pour un autre sous-titre ici"
 no_room_for_key = "Pas de place pour une autre touche ici"

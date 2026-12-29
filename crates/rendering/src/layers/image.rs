@@ -93,6 +93,8 @@ struct ImageUniforms {
     center_size: [f32; 4],
     rotation_opacity_radius: [f32; 4],
     flips: [f32; 4],
+    /// The part of the image that is drawn: its corner, then its size.
+    source: [f32; 4],
 }
 
 struct CachedDraw {
@@ -167,6 +169,11 @@ fn visible_images(
                         0.0,
                         0.0,
                     ],
+                    source: {
+                        let crop = segment.active_crop().unwrap_or_default();
+                        let size = crop.visible_size();
+                        [crop.left, crop.top, size.x, size.y].map(|value| value as f32)
+                    },
                 },
             ))
         })

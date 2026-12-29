@@ -844,6 +844,7 @@ pub fn preflight(path: &std::path::Path) -> Result<ProjectSummary, String> {
                     voice_eq: None,
                     volume: None,
                     speed_curve: None,
+                    crop: None,
                 })
                 .collect(),
             // `TimelineConfiguration` has no `Default`, so the eight other
@@ -2355,6 +2356,8 @@ pub struct EditorWindow {
     pub(crate) hovered_canvas: Option<crate::editor_canvas::CanvasSelection>,
     /// The live display/camera drag.
     pub(crate) canvas_drag: Option<crate::editor_canvas::CanvasDrag>,
+    /// Cropping the selected image or clips on the canvas.
+    pub(crate) object_crop: Option<crate::editor_object_crop::ObjectCrop>,
     /// `dragRects().display` -- the optimistic rect that follows the pointer
     /// at input rate while the rendered frame catches up.
     pub(crate) canvas_drag_rect: Option<crate::editor_canvas::NormRect>,
@@ -3150,6 +3153,7 @@ impl EditorWindow {
             player_panel_bounds: ui::SliderTrack::default(),
             player_panel_hovered: false,
             canvas_drag: None,
+            object_crop: None,
             canvas_drag_rect: None,
             canvas_drag_camera_rect: None,
             canvas_overlay_rect: None,
@@ -3951,6 +3955,7 @@ impl EditorWindow {
         let mut config = self.project.clone();
         config.screen_enhancement = self.preview_screen_enhancement();
         self.preview_clip_transition(&mut config);
+        self.preview_uncropped(&mut config);
         if let Some(timeline) = config.timeline.as_mut() {
             timeline.apply_speed_curves();
         }
@@ -4064,6 +4069,7 @@ impl EditorWindow {
         self.range.group.clear();
         self.sidebar.image_asset_status = None;
         self.canvas_selection = None;
+        self.object_crop = None;
         self.canvas_drag = None;
         self.canvas_drag_rect = None;
         self.canvas_drag_camera_rect = None;
@@ -5309,6 +5315,11 @@ impl EditorWindow {
             }
         }
 
+        if self.object_crop_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+
         if self.quick_tool.is_some() && event.keystroke.key == "escape" {
             self.cancel_quick_tool(cx);
             cx.stop_propagation();
@@ -6405,6 +6416,7 @@ impl EditorWindow {
                 }
             }
             self.selection = selection;
+            self.drop_object_crop(cx);
             self.check_library_edit();
             self.refresh_image_asset_status();
             cx.notify();
@@ -12116,6 +12128,8 @@ impl EditorWindow {
         let muted = edits::clip_is_muted(segment);
         let audio_mode = segment.speed_audio_mode.unwrap_or_default();
         let cursor_hidden = segment.hides_cursor();
+        let cropped = segment.active_crop().is_some();
+        let can_crop = self.clip_croppable(index);
         let voice_eq_active = segment.active_voice_eq().is_some();
         let voice_eq_summary = crate::editor_voice_eq::voice_eq_summary(segment);
         let has_microphone = self.summary().is_some_and(|summary| summary.has_microphone);
@@ -12404,6 +12418,27 @@ impl EditorWindow {
                     }),
             )
             .child(divider())
+            .child(
+                clip_menu_row(
+                    &theme,
+                    "clip-menu-crop",
+                    "icons/crop.svg",
+                    tr::editor::object_crop::clip(),
+                    if cropped {
+                        ClipMenuTrailing::Value(tr::editor::object_crop::on())
+                    } else {
+                        ClipMenuTrailing::None
+                    },
+                    can_crop,
+                    false,
+                )
+                .when(can_crop, |this| {
+                    this.on_click(cx.listener(move |this, _, window, cx| {
+                        this.clip_speed = None;
+                        this.crop_clip(index, window, cx);
+                    }))
+                }),
+            )
             .child(
                 div().flex().flex_col().gap(px(4.)).child(
                     clip_menu_toggle_row(
@@ -14008,7 +14043,10 @@ impl EditorWindow {
         narrow: bool,
         labelled: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::AnyElement {
+        if self.object_crop_active() {
+            return self.render_object_crop_actions(cx);
+        }
         let theme = self.theme;
         div()
             .flex()
@@ -14028,13 +14066,14 @@ impl EditorWindow {
                     .disabled(!self.project_ready())
                     .pressed(self.crop.is_some())
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_crop(window, cx);
+                        this.toggle_crop(window, cx);
                     })),
             )
             .child(self.render_frame_button(!labelled, cx))
             .child(self.render_text_tool_buttons(narrow, cx))
             .child(self.render_shape_tool_button(narrow, cx))
             .child(self.render_frame_image_button(!labelled, cx))
+            .into_any_element()
     }
 
     /// The preview-resolution control: a segmented `Full | Half | Quarter`.
@@ -14203,6 +14242,8 @@ impl EditorWindow {
                 None
             } else if self.project_ready() && !audio_card && self.quick_tool.is_some() {
                 self.render_tool_overlay(cx)
+            } else if self.project_ready() && !audio_card && self.object_crop_active() {
+                self.render_object_crop_layer(cx)
             } else if self.project_ready() && !audio_card {
                 self.render_canvas_overlay(cx)
             } else {
@@ -16320,6 +16361,22 @@ impl Render for EditorWindow {
                 )
                 .cursor(cursor)
             }))
+            .children(
+                self.object_crop
+                    .as_ref()
+                    .and_then(|mode| mode.drag.as_ref())
+                    .map(|_| {
+                        ui::Slider::drag_layer(
+                            "object-crop-drag",
+                            cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                                this.object_crop_move(event, cx);
+                            }),
+                            cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                                this.object_crop_up(window, cx);
+                            }),
+                        )
+                    }),
+            )
             .children(self.shape_drag.as_ref().map(|drag| {
                 ui::Slider::drag_layer(
                     "canvas-shape-drag",
@@ -17099,7 +17156,7 @@ mod tests {
             editor.canvas_drag = Some(CanvasDrag {
                 element: CanvasSelection::Display,
                 video: crate::editor_canvas::VideoAtRest {
-                    zoom_shift: (0., 0.),
+                    shift: (0., 0.),
                     scale: 1.,
                 },
                 start: rect,
@@ -17135,6 +17192,145 @@ mod tests {
             assert!(editor.canvas_drag_camera_rect.is_none());
             assert!(editor.canvas_overlay_rect.is_none());
             assert!(editor.snap_guides.is_empty());
+        }
+
+        fn croppable_project(editor: &mut EditorWindow) {
+            editor
+                .project
+                .timeline
+                .as_mut()
+                .unwrap()
+                .image_segments
+                .push(cap_project::ImageSegment {
+                    end: 4.,
+                    path: "content/images/a.png".into(),
+                    size: XY::new(0.5, 0.5),
+                    ..Default::default()
+                });
+            editor.rebuild_timeline();
+            editor.history.record(&editor.project);
+            let picture = [0., 0., 1920., 1080.];
+            editor.frame_layout = Some(FrameLayout {
+                display: picture,
+                display_content: picture,
+                clip_frame: picture,
+                camera: None,
+                output_size: [1920, 1080],
+                caption: None,
+            });
+            let frame = Bounds::new(point(px(0.), px(0.)), gpui::size(px(400.), px(200.)));
+            editor
+                .player_frame_rect
+                .set(Some(crate::editor_canvas::PlayerFrame {
+                    container: frame,
+                    frame,
+                }));
+        }
+
+        fn drag_crop(
+            editor: &Entity<EditorWindow>,
+            cx: &mut gpui::VisualTestContext,
+            direction: (i8, i8),
+            by: (f32, f32),
+        ) {
+            editor.update_in(cx, |editor, window, cx| {
+                let down = MouseDownEvent {
+                    position: point(px(100.), px(100.)),
+                    ..Default::default()
+                };
+                editor.object_crop_down(direction, &down, window, cx);
+                for step in 1..=4 {
+                    let part = step as f32 / 4.;
+                    let moved = MouseMoveEvent {
+                        position: point(px(100. + by.0 * part), px(100. + by.1 * part)),
+                        ..Default::default()
+                    };
+                    editor.object_crop_move(&moved, cx);
+                }
+                editor.object_crop_up(window, cx);
+            });
+        }
+
+        #[gpui::test]
+        fn cropping_an_image_is_one_undo_step_and_ends_with_its_selection(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            let (editor, cx) = super::clip_transitions::split_clip(cx);
+            editor.update_in(cx, |editor, window, cx| {
+                window.focus(&editor.focus, cx);
+                croppable_project(editor);
+                assert!(!editor.begin_object_crop(window, cx));
+                editor.set_selection(Some(Selection::single(TrackKind::Image, 0)), cx);
+                assert!(editor.begin_object_crop(window, cx));
+            });
+            drag_crop(&editor, cx, (-1, 0), (50., 0.));
+            let image = |editor: &EditorWindow| {
+                editor.project.timeline.as_ref().unwrap().image_segments[0].clone()
+            };
+            editor.read_with(cx, |editor, _| {
+                let image = image(editor);
+                assert!((image.crop.unwrap().left - 0.25).abs() < 1e-6);
+                assert!((image.size.x - 0.375).abs() < 1e-6);
+                assert!((image.center.x - 0.5625).abs() < 1e-6);
+                assert!(editor.object_crop_active());
+                let mut shown = editor.project.clone();
+                editor.preview_uncropped(&mut shown);
+                let shown = &shown.timeline.unwrap().image_segments[0];
+                assert_eq!(shown.crop, None);
+                assert!((shown.size.x - 0.5).abs() < 1e-6);
+            });
+            cx.simulate_keystrokes("right");
+            editor.read_with(cx, |editor, _| {
+                assert!((image(editor).center.x - 0.5625).abs() < 1e-6);
+            });
+            cx.simulate_keystrokes("escape");
+            editor.read_with(cx, |editor, _| {
+                assert!(!editor.object_crop_active());
+                assert!(editor.selection.is_some());
+            });
+            cx.simulate_keystrokes("ctrl-z");
+            editor.read_with(cx, |editor, _| {
+                assert_eq!(image(editor).crop, None);
+                assert_eq!(image(editor).size, XY::new(0.5, 0.5));
+            });
+            editor.update_in(cx, |editor, window, cx| {
+                editor.set_selection(Some(Selection::single(TrackKind::Image, 0)), cx);
+                assert!(editor.begin_object_crop(window, cx));
+                editor.set_selection(None, cx);
+                assert!(!editor.object_crop_active());
+            });
+        }
+
+        #[gpui::test]
+        fn cropping_a_clip_leaves_the_others_and_the_canvas_alone(cx: &mut gpui::TestAppContext) {
+            let (editor, cx) = super::clip_transitions::split_clip(cx);
+            editor.update_in(cx, |editor, window, cx| {
+                window.focus(&editor.focus, cx);
+                croppable_project(editor);
+                editor.crop_clip(1, window, cx);
+                assert!(editor.object_crop_active());
+                assert!(editor.playhead > 4. && editor.playhead < 10.);
+            });
+            let background =
+                editor.read_with(cx, |editor, _| editor.project.background.crop.clone());
+            drag_crop(&editor, cx, (0, -1), (0., 40.));
+            drag_crop(&editor, cx, (0, 1), (0., -20.));
+            editor.update_in(cx, |editor, window, cx| {
+                let clips = &editor.project.timeline.as_ref().unwrap().segments;
+                assert_eq!(clips[0].crop, None);
+                let crop = clips[1].crop.unwrap();
+                assert!((crop.top - 0.2).abs() < 1e-6 && (crop.bottom - 0.1).abs() < 1e-6);
+                assert_eq!(
+                    editor.project.background.crop.is_some(),
+                    background.is_some()
+                );
+                editor.end_object_crop(window, cx);
+                let shown = editor.display_rect().unwrap();
+                assert!((shown.y - 0.2).abs() < 1e-6 && (shown.h - 0.7).abs() < 1e-6);
+                editor.clear_selected_crop(window, cx);
+                let clips = &editor.project.timeline.as_ref().unwrap().segments;
+                assert_eq!(clips[1].crop, None);
+            });
         }
 
         #[gpui::test]
@@ -18322,6 +18518,7 @@ mod tests {
                     voice_eq: None,
                     volume: None,
                     speed_curve: None,
+                    crop: None,
                 }],
                 transitions: Vec::new(),
                 zoom_segments: Vec::new(),
@@ -18675,6 +18872,7 @@ mod tests {
                         voice_eq: None,
                         volume: None,
                         speed_curve: None,
+                        crop: None,
                     },
                     cap_project::TimelineSegment {
                         recording_clip: 0,
@@ -18687,6 +18885,7 @@ mod tests {
                         voice_eq: None,
                         volume: None,
                         speed_curve: None,
+                        crop: None,
                     },
                 ],
                 transitions: Vec::new(),
@@ -21355,6 +21554,7 @@ mod tests {
     fn a_caption_box_changes_the_canvas_layout_only_while_the_overlay_is_live() {
         let base = FrameLayout {
             display_content: [0., 0., 1920., 1080.],
+            clip_frame: [0., 0., 1920., 1080.],
             display: [0., 0., 1920., 1080.],
             camera: None,
             output_size: [1920, 1080],

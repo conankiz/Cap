@@ -910,6 +910,7 @@ mod fixture {
                     voice_eq: None,
                     volume: None,
                     speed_curve: None,
+                    crop: None,
                 }],
                 transitions: Vec::new(),
                 zoom_segments: Vec::new(),

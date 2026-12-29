@@ -841,3 +841,152 @@ async fn shapes_stay_on_top_and_draw_once_during_every_layered_transition() {
         }
     }
 }
+
+fn crop(left: f64, top: f64, right: f64, bottom: f64) -> cap_project::EdgeCrop {
+    cap_project::EdgeCrop {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+fn cropped_clips(project: &mut Arc<ProjectConfiguration>, crops: &[cap_project::EdgeCrop]) {
+    let timeline = Arc::make_mut(project).timeline.as_mut().expect("timeline");
+    for crop in crops {
+        timeline.segments.push(TimelineSegment {
+            timescale: 1.0,
+            start: 0.0,
+            end: 2.0,
+            crop: Some(*crop),
+            ..Default::default()
+        });
+    }
+    if crops.len() > 1 {
+        timeline.transitions.push(cap_project::ClipTransition {
+            segment_index: 1,
+            kind: ClipTransitionType::CrossFade,
+            duration: 1.0,
+        });
+    }
+}
+
+/// The pixel at a fraction of the way across where the display rests.
+fn display_pixel(frame: &RenderedFrame, uniforms: &ProjectUniforms, x: f32, y: f32) -> [u8; 4] {
+    let [x0, y0, x1, y1] = uniforms.frame_layout().display;
+    pixel(
+        frame,
+        (x0 + (x1 - x0) * x) as u32,
+        (y0 + (y1 - y0) * y) as u32,
+    )
+}
+
+#[tokio::test]
+async fn a_clip_crop_hides_its_edges_and_leaves_the_canvas_alone() {
+    let mut fixture = fixture(false).await;
+    let cursor = CursorEvents::default();
+    let whole = sides(&fixture, &cursor).incoming.1.frame_layout();
+    cropped_clips(&mut fixture.project, &[crop(0.5, 0.25, 0.0, 0.0)]);
+    let side = sides(&fixture, &cursor).incoming;
+    assert_eq!(side.1.frame_layout(), whole);
+    assert_eq!(whole.clip_frame, whole.display);
+
+    let frame = render_plain(&fixture, &side, &cursor).await;
+    assert_eq!((frame.width, frame.height), (WIDTH, HEIGHT));
+    let at = |x, y| display_pixel(&frame, &side.1, x, y);
+    for (x, y) in [(0.55, 0.3), (0.95, 0.3), (0.55, 0.95), (0.95, 0.95)] {
+        assert_close(at(x, y), GREEN, 2, "what the crop keeps");
+    }
+    for (x, y) in [(0.45, 0.5), (0.05, 0.9), (0.75, 0.2), (0.45, 0.2)] {
+        assert_close(at(x, y), BLUE, 2, "what the crop hides");
+    }
+}
+
+#[tokio::test]
+async fn a_clip_crop_cuts_the_frame_around_the_video_too() {
+    let mut fixture = fixture(false).await;
+    let cursor = CursorEvents::default();
+    Arc::make_mut(&mut fixture.project).background.frame = Some(FrameConfiguration {
+        style: FrameStyle::MacOS,
+        ..Default::default()
+    });
+    cropped_clips(&mut fixture.project, &[crop(0.5, 0.0, 0.0, 0.0)]);
+    let side = sides(&fixture, &cursor).incoming;
+    let frame = render_plain(&fixture, &side, &cursor).await;
+    assert_close(
+        display_pixel(&frame, &side.1, 0.75, 0.5),
+        GREEN,
+        2,
+        "the video",
+    );
+    for y in [0.02, 0.5] {
+        assert_close(
+            display_pixel(&frame, &side.1, 0.4, y),
+            BLUE,
+            2,
+            "the cut side",
+        );
+    }
+    let title_bar = display_pixel(&frame, &side.1, 0.75, 0.02);
+    assert_ne!(title_bar, BLUE, "the title bar over the kept part");
+}
+
+#[tokio::test]
+async fn each_side_of_a_transition_keeps_its_own_crop() {
+    let mut fixture = fixture(false).await;
+    let cursor = CursorEvents::default();
+    cropped_clips(
+        &mut fixture.project,
+        &[crop(0.5, 0.0, 0.0, 0.0), crop(0.0, 0.0, 0.5, 0.0)],
+    );
+    let sides = sides(&fixture, &cursor);
+    for kind in [ClipTransitionType::CrossFade, ClipTransitionType::PushLeft] {
+        let start = render_transition(&fixture, &sides, &cursor, kind, 0.0).await;
+        let end = render_transition(&fixture, &sides, &cursor, kind, 1.0).await;
+        let at = |frame, x| display_pixel(frame, &sides.incoming.1, x, 0.5);
+        assert_close(at(&start, 0.25), BLUE, 2, "hidden in the first clip");
+        assert_close(at(&start, 0.75), RED, 2, "shown in the first clip");
+        assert_close(at(&end, 0.25), GREEN, 2, "shown in the second clip");
+        assert_close(at(&end, 0.75), BLUE, 2, "hidden in the second clip");
+    }
+}
+
+#[tokio::test]
+async fn a_cropped_image_shows_only_what_is_left_of_it() {
+    let mut fixture = fixture(true).await;
+    let cursor = CursorEvents::default();
+    image::RgbaImage::from_fn(64, 64, |x, _| {
+        image::Rgba(if x < 32 { RED } else { YELLOW })
+    })
+    .save(fixture.directory.join("content/images/overlay.png"))
+    .expect("image asset");
+    for (flip_x, kept_x, hidden_x) in [(false, 90, 70), (true, 70, 90)] {
+        let image = &mut Arc::make_mut(&mut fixture.project)
+            .timeline
+            .as_mut()
+            .expect("timeline")
+            .image_segments[0];
+        *image = ImageSegment {
+            size: XY::new(0.3, 0.3),
+            center: XY::new(0.5, 0.5),
+            crop: None,
+            flip_x,
+            ..image.clone()
+        };
+        image.set_crop(
+            Some(crop(0.5, 0.0, 0.0, 0.0)),
+            XY::new(f64::from(WIDTH), f64::from(HEIGHT)),
+        );
+        let side = sides(&fixture, &cursor).incoming;
+        let frame = render_plain(&fixture, &side, &cursor).await;
+        assert_close(pixel(&frame, kept_x, 45), YELLOW, 2, "the half kept");
+        assert_close(pixel(&frame, hidden_x, 45), GREEN, 2, "the half hidden");
+        for x in 58..102 {
+            assert!(
+                pixel(&frame, x, 45)[0] < 40 || pixel(&frame, x, 45)[1] > 200,
+                "the hidden half shows at {x}: {:?}",
+                pixel(&frame, x, 45)
+            );
+        }
+    }
+}

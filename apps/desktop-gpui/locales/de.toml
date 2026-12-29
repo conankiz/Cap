@@ -2256,6 +2256,14 @@ snap_to_ratios = "An Verhältnissen ausrichten"
 style_changed = "Dieser Stil wurde beim Zuschneiden geändert. Brechen Sie ab und öffnen Sie Zuschneiden erneut."
 title = "Zuschneiden"
 
+[editor.object_crop]
+clip = "Diesen Clip zuschneiden"
+done = "Zuschnitt fertig"
+help = "Ziehe die Ränder oder Ecken, um Unnötiges auszublenden. Ziehe sie wieder nach außen, um es zurückzuholen. Enter oder Esc beendet."
+image = "Bild zuschneiden"
+on = "An"
+reset = "Zuschnitt zurücksetzen"
+
 [editor.panel]
 delete = "Löschen"
 done = "Fertig"
@@ -3587,7 +3595,7 @@ title = "Pausen"
 audio_filter = "Audio"
 audio_segment_changed = "Dieses Audiosegment hat sich geändert. Wählen Sie es aus und wählen Sie erneut einen Ersatz."
 crop = "Zuschneiden"
-crop_tooltip = "Video zuschneiden"
+crop_tooltip = "Ausgewählten Clip oder ausgewähltes Bild zuschneiden, ohne Auswahl das ganze Video"
 no_room_for_3d_shot = "Kein Platz für eine weitere 3D-Einstellung"
 no_room_for_caption = "Hier ist kein Platz für einen weiteren Untertitel"
 no_room_for_key = "Hier ist kein Platz für einen weiteren Tastendruck"

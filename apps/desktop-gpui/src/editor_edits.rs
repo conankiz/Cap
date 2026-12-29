@@ -2943,6 +2943,7 @@ pub fn ensure_timeline(project: &mut ProjectConfiguration, clip_display_duration
                 voice_eq: None,
                 volume: None,
                 speed_curve: None,
+                crop: None,
             })
             .collect(),
         transitions: Vec::new(),
@@ -3879,6 +3880,7 @@ pub fn merge_clip_segments(
     left.volume = settings.volume;
     left.hide_cursor = settings.hide_cursor;
     left.voice_eq = settings.voice_eq;
+    left.crop = settings.crop;
 
     // `transitionsAfterClipMerge`: the merged boundary's transition is gone,
     // everything past it shifts down one.

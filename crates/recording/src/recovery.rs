@@ -3937,6 +3937,7 @@ impl RecoveryManager {
                     voice_eq: None,
                     volume: None,
                     speed_curve: None,
+                    crop: None,
                 })
             })
             .collect();

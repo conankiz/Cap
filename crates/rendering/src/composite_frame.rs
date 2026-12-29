@@ -967,6 +967,26 @@ impl CompositeVideoFrameUniforms {
         }
     }
 
+    /// Draws only inside `clip`, or as usual without one.
+    pub(crate) fn draw_clipped(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: wgpu::Extent3d,
+        clip: Option<[u32; 4]>,
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
+        let Some([x, y, width, height]) = clip else {
+            self.draw_in_bounds(pass, target, draw);
+            return;
+        };
+        if width == 0 || height == 0 {
+            return;
+        }
+        pass.set_scissor_rect(x, y, width, height);
+        draw(pass);
+        pass.set_scissor_rect(0, 0, target.width, target.height);
+    }
+
     pub(crate) fn draw_scissored(
         &self,
         pass: &mut wgpu::RenderPass<'_>,

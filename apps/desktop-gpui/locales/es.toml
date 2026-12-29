@@ -2256,6 +2256,14 @@ snap_to_ratios = "Ajustar a proporciones"
 style_changed = "Este estilo cambió mientras recortabas. Cancela y vuelve a abrir Recortar."
 title = "Recortar"
 
+[editor.object_crop]
+clip = "Recortar este clip"
+done = "Terminar recorte"
+help = "Arrastra los bordes o las esquinas para ocultar lo que sobra. Arrástralos hacia fuera para recuperarlo. Intro o Esc para terminar."
+image = "Recortar imagen"
+on = "Activado"
+reset = "Restablecer recorte"
+
 [editor.panel]
 delete = "Eliminar"
 done = "Listo"
@@ -3587,7 +3595,7 @@ title = "Pausas"
 audio_filter = "Audio"
 audio_segment_changed = "Este segmento de audio cambió. Selecciónalo y vuelve a elegir un reemplazo."
 crop = "Recortar"
-crop_tooltip = "Recortar vídeo"
+crop_tooltip = "Recortar el clip o la imagen seleccionados, o todo el vídeo si no hay nada seleccionado"
 no_room_for_3d_shot = "No hay espacio para otra toma 3D"
 no_room_for_caption = "No hay espacio para otro subtítulo aquí"
 no_room_for_key = "No hay espacio para otra pulsación aquí"

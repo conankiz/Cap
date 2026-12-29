@@ -1416,6 +1416,13 @@ pub struct TimelineSegment {
     /// The speed through the clip; `timescale` is then its average.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed_curve: Option<Vec<crate::SpeedPoint>>,
+    /// Hides the edges of this clip's picture. The canvas keeps its size.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_option"
+    )]
+    pub crop: Option<crate::EdgeCrop>,
 }
 
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2377,6 +2384,14 @@ pub struct ImageSegment {
     pub flip_x: bool,
     pub flip_y: bool,
     pub lock_aspect: bool,
+    /// Hides the edges of the image; `center` and `size` describe what is
+    /// left of it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_option"
+    )]
+    pub crop: Option<crate::EdgeCrop>,
 }
 
 impl Default for ImageSegment {
@@ -2396,6 +2411,7 @@ impl Default for ImageSegment {
             flip_x: false,
             flip_y: false,
             lock_aspect: true,
+            crop: None,
         }
     }
 }
@@ -5390,6 +5406,7 @@ mod tests {
                     hide_cursor: None,
                     voice_eq: None,
                     speed_curve: None,
+                    crop: None,
                 },
                 TimelineSegment {
                     recording_clip: 1,
@@ -5402,6 +5419,7 @@ mod tests {
                     hide_cursor: None,
                     voice_eq: None,
                     speed_curve: None,
+                    crop: None,
                 },
             ],
             transitions,
@@ -6674,6 +6692,7 @@ mod tests {
             hide_cursor: hide_cursor.then_some(true),
             voice_eq: None,
             speed_curve: None,
+            crop: None,
         }
     }
 

@@ -444,6 +444,7 @@ mod tests {
         // The crop dialog's ratio / Full / Reset glyphs and the chevron
         // between its two panes.
         include_str!("editor_crop.rs"),
+        include_str!("editor_object_crop.rs"),
         // The clips sidebar's cards, import menu and record modal.
         include_str!("editor_clips.rs"),
         include_str!("editor_window/media_panel.rs"),

@@ -368,6 +368,7 @@ async fn load_recording(
                     voice_eq: None,
                     volume: None,
                     speed_curve: None,
+                    crop: None,
                 }]
             }
             StudioRecordingMeta::MultipleSegments { inner } => inner
@@ -391,6 +392,7 @@ async fn load_recording(
                         voice_eq: None,
                         volume: None,
                         speed_curve: None,
+                        crop: None,
                     })
                 })
                 .collect(),

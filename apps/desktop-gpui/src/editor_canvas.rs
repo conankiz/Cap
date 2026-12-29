@@ -671,8 +671,9 @@ pub struct CanvasResize {
 /// written to the project.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VideoAtRest {
-    /// How far a zoom shifts the middle of the video at this moment.
-    pub zoom_shift: (f64, f64),
+    /// How far the middle of what is seen lies from the middle of the resting
+    /// video, because of a zoom or the clip's crop.
+    pub shift: (f64, f64),
     pub scale: f64,
 }
 
@@ -692,7 +693,10 @@ impl EditorWindow {
     /// `overlayVisible()` (`:238`): only while paused, and only once the
     /// renderer has reported a layout.
     pub(crate) fn canvas_overlay_visible(&self) -> bool {
-        !self.playing && self.frame_layout.is_some() && self.crop.is_none()
+        !self.playing
+            && self.frame_layout.is_some()
+            && self.crop.is_none()
+            && self.object_crop.is_none()
     }
 
     fn scene_mode_at(&self, time: f64) -> SceneMode {
@@ -727,7 +731,7 @@ impl EditorWindow {
             && !self.blank_canvas_at(self.preview_or_playhead())
     }
 
-    fn blank_canvas_at(&self, time: f64) -> bool {
+    pub(crate) fn blank_canvas_at(&self, time: f64) -> bool {
         let Some(instance) = &self.instance else {
             return false;
         };
@@ -791,7 +795,22 @@ impl EditorWindow {
             return Some(rect);
         }
         let layout = self.frame_layout.as_ref()?;
-        Some(norm_rect(layout.display, layout))
+        let rect = norm_rect(layout.display, layout);
+        Some(match self.canvas_clip_crop() {
+            Some(crop) => cropped_display_rect(rect, norm_rect(layout.clip_frame, layout), crop),
+            None => rect,
+        })
+    }
+
+    /// The crop of the clip on the canvas. A video that fills the canvas is
+    /// moved by its whole picture, crop or not.
+    fn canvas_clip_crop(&self) -> Option<cap_project::EdgeCrop> {
+        if self.canvas_filled() {
+            return None;
+        }
+        self.project
+            .get_segment_time(self.preview_or_playhead())
+            .and_then(|(_, clip)| clip.active_crop())
     }
 
     fn camera_rect(&self) -> Option<NormRect> {
@@ -817,8 +836,10 @@ impl EditorWindow {
         let Some(layout) = self.frame_layout.as_ref() else {
             return build_snap_targets(&rects, None);
         };
-        if exclude != CanvasSelection::Display {
-            rects.push(norm_rect(layout.display, layout));
+        if exclude != CanvasSelection::Display
+            && let Some(rect) = self.display_rect()
+        {
+            rects.push(rect);
         }
         if let Some(camera) = layout.camera
             && exclude != CanvasSelection::Camera
@@ -898,9 +919,10 @@ impl EditorWindow {
 
     fn video_at_rest(&self) -> VideoAtRest {
         let project = self.project.style_at(self.preview_or_playhead());
-        let zoom_shift = self
-            .active_zoom_index()
-            .and_then(|_| Some((self.display_rect()?, self.canvas_render_options()?)))
+        let shifted = self.active_zoom_index().is_some() || self.canvas_clip_crop().is_some();
+        let shift = shifted
+            .then(|| Some((self.display_rect()?, self.canvas_render_options()?)))
+            .flatten()
             .map_or((0., 0.), |(rect, options)| {
                 let resting =
                     cap_rendering::ProjectUniforms::resting_display_center(&options, &project);
@@ -910,7 +932,7 @@ impl EditorWindow {
                 )
             });
         VideoAtRest {
-            zoom_shift,
+            shift,
             scale: project.display_scale(),
         }
     }
@@ -1120,8 +1142,8 @@ impl EditorWindow {
                     self.snap_guides = guides;
                     self.canvas_drag_rect = Some(rect);
                     let center = XY::new(
-                        start.x + start.w / 2. - video.zoom_shift.0 * factor,
-                        start.y + start.h / 2. - video.zoom_shift.1 * factor,
+                        start.x + start.w / 2. - video.shift.0 * factor,
+                        start.y + start.h / 2. - video.shift.1 * factor,
                     );
                     self.write_display_placement(center, Some(video.scale * factor), cx);
                 }
@@ -1243,7 +1265,7 @@ impl EditorWindow {
             CanvasSelection::Display => {
                 self.canvas_drag_rect = Some(optimistic);
                 self.write_display_placement(
-                    XY::new(center.x - video.zoom_shift.0, center.y - video.zoom_shift.1),
+                    XY::new(center.x - video.shift.0, center.y - video.shift.1),
                     None,
                     cx,
                 );
@@ -1266,6 +1288,7 @@ impl EditorWindow {
 
     pub(crate) fn canvas_mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shape_drag_up(window, cx);
+        self.object_crop_up(window, cx);
         let Some(drag) = self.canvas_drag.take() else {
             return;
         };
@@ -1393,7 +1416,7 @@ impl EditorWindow {
             CanvasSelection::Display => {
                 self.canvas_drag_rect = Some(optimistic);
                 self.write_display_placement(
-                    XY::new(center.x - video.zoom_shift.0, center.y - video.zoom_shift.1),
+                    XY::new(center.x - video.shift.0, center.y - video.shift.1),
                     None,
                     cx,
                 );
@@ -2274,6 +2297,37 @@ fn resolve_scale(
     (scale.max(0.05), guides)
 }
 
+/// The video's box with the sides its clip crops moved in to what is left.
+fn cropped_display_rect(
+    display: NormRect,
+    picture: NormRect,
+    crop: cap_project::EdgeCrop,
+) -> NormRect {
+    let axis = |(start, side): (f64, f64), (from, length): (f64, f64), low: f64, high: f64| {
+        let end = start + side;
+        let start = if low > 0. { from + low * length } else { start };
+        let end = if high > 0. {
+            from + (1. - high) * length
+        } else {
+            end
+        };
+        (start, (end - start).max(0.))
+    };
+    let (x, w) = axis(
+        (display.x, display.w),
+        (picture.x, picture.w),
+        crop.left,
+        crop.right,
+    );
+    let (y, h) = axis(
+        (display.y, display.h),
+        (picture.y, picture.h),
+        crop.top,
+        crop.bottom,
+    );
+    NormRect { x, y, w, h }
+}
+
 /// Resizes the video about its middle. Returns the box, how many times larger
 /// it became, and the guides.
 fn display_resize_rect(
@@ -2389,6 +2443,7 @@ mod tests {
         FrameLayout {
             display,
             display_content: display,
+            clip_frame: display,
             camera: None,
             output_size: [width, height],
             caption: None,
@@ -2422,6 +2477,30 @@ mod tests {
         assert_eq!(resize((-60., 0.), 1., true).1, 1.);
         let (_, factor, _) = resize((9_000., 0.), 2., false);
         assert!((factor * 2. - cap_project::MAX_DISPLAY_SCALE).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_cropped_video_is_boxed_by_what_is_left_of_it() {
+        let crop = cap_project::EdgeCrop {
+            left: 0.25,
+            bottom: 0.5,
+            ..Default::default()
+        };
+        let framed = NormRect {
+            x: 0.1,
+            y: 0.1,
+            w: 0.8,
+            h: 0.8,
+        };
+        let picture = NormRect {
+            x: 0.1,
+            y: 0.2,
+            w: 0.8,
+            h: 0.7,
+        };
+        let left = cropped_display_rect(framed, picture, crop);
+        assert!(near(left.x, 0.3) && near(left.w, 0.6));
+        assert!(near(left.y, 0.1) && near(left.h, 0.45));
     }
 
     #[test]
@@ -3001,7 +3080,7 @@ mod tests {
     }
 }
 
-fn rotate_point(point: (f64, f64), degrees: f64) -> (f64, f64) {
+pub(crate) fn rotate_point(point: (f64, f64), degrees: f64) -> (f64, f64) {
     let (sin, cos) = degrees.to_radians().sin_cos();
     (point.0 * cos - point.1 * sin, point.0 * sin + point.1 * cos)
 }

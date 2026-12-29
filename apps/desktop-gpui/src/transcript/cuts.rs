@@ -438,6 +438,7 @@ pub fn restore_hole(
                     template.timescale
                 },
                 speed_curve: None,
+                crop: None,
                 ..template
             },
         );

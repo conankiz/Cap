@@ -2256,6 +2256,14 @@ snap_to_ratios = "吸附到比例"
 style_changed = "裁剪期间此样式已更改。请取消并重新打开裁剪。"
 title = "裁剪"
 
+[editor.object_crop]
+clip = "裁剪此片段"
+done = "完成裁剪"
+help = "拖动边缘或角来隐藏不需要的部分，向外拖回即可恢复。按 Enter 或 Esc 完成。"
+image = "裁剪图片"
+on = "开"
+reset = "重置裁剪"
+
 [editor.panel]
 delete = "删除"
 done = "完成"
@@ -3587,7 +3595,7 @@ title = "停顿"
 audio_filter = "音频"
 audio_segment_changed = "此音频分段已更改。请选中它并重新选择替换文件。"
 crop = "裁剪"
-crop_tooltip = "裁剪视频"
+crop_tooltip = "裁剪所选片段或图片；未选择时裁剪整个视频"
 no_room_for_3d_shot = "没有空间再添加 3D 镜头"
 no_room_for_caption = "这里没有空间再添加字幕"
 no_room_for_key = "这里放不下另一个按键"

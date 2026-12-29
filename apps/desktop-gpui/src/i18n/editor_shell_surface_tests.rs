@@ -9,6 +9,7 @@ pub(super) fn is_editor_shell_surface_key(key: &str) -> bool {
         "editor.markers.",
         "editor.media.",
         "editor.modal.",
+        "editor.object_crop.",
         "editor.preparing.",
         "editor.quick_tools.",
         "editor.side_panel.",
@@ -1464,7 +1465,19 @@ fn editor_shell_surfaces_match_the_literals_they_replaced() {
         (tr::editor::window::speed_curve::reset(), "Reset"),
         (tr::editor::window::speed_curve::title(), "Speed curve"),
         (tr::editor::window::crop(), "Crop"),
-        (tr::editor::window::crop_tooltip(), "Crop video"),
+        (
+            tr::editor::window::crop_tooltip(),
+            "Crop the selected clip or image, or the whole video when nothing is selected",
+        ),
+        (tr::editor::object_crop::clip(), "Crop this clip"),
+        (tr::editor::object_crop::done(), "Done cropping"),
+        (
+            tr::editor::object_crop::help(),
+            "Drag the edges or corners to hide what you don't need. Drag back out to restore it. Enter or Esc finishes.",
+        ),
+        (tr::editor::object_crop::image(), "Crop image"),
+        (tr::editor::object_crop::on(), "On"),
+        (tr::editor::object_crop::reset(), "Reset crop"),
         (tr::editor::window::frame::add_tooltip(), "Add a frame"),
         (tr::editor::window::frame::browser(), "Browser"),
         (

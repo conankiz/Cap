@@ -9,6 +9,7 @@ mod config_write_tests;
 mod configuration;
 pub mod cursor;
 pub mod disfluency;
+mod edge_crop;
 pub mod input_sounds;
 pub mod keyboard;
 mod late_audio;
@@ -30,6 +31,7 @@ pub use caption_words::{
 };
 pub use configuration::*;
 pub use cursor::*;
+pub use edge_crop::*;
 pub use keyboard::*;
 pub use late_audio::{late_audio_trim_limits, migrate_late_audio_alignment};
 pub use meta::*;

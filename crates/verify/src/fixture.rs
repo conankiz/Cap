@@ -315,6 +315,7 @@ pub fn write_project_files(
             voice_eq: None,
             volume: None,
             speed_curve: None,
+            crop: None,
         });
         clips.push(ClipConfiguration {
             index: i as u32,

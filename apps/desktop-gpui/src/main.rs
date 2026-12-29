@@ -47,6 +47,7 @@ mod editor_latency;
 mod editor_latency_bench;
 #[cfg_attr(windows, allow(dead_code))]
 mod editor_modal;
+mod editor_object_crop;
 mod editor_panels;
 mod editor_preparing;
 mod editor_shapes;

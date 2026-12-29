@@ -306,6 +306,7 @@ pub fn base_config(durations: &[f64]) -> ProjectConfiguration {
                 hide_cursor: None,
                 voice_eq: None,
                 speed_curve: None,
+                crop: None,
             })
             .collect(),
         transitions: Vec::new(),

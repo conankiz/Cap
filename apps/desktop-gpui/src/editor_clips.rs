@@ -2212,6 +2212,7 @@ impl PreparedMp4Import {
                 voice_eq: None,
                 volume: None,
                 speed_curve: None,
+                crop: None,
             },
             self.place,
         );
@@ -2777,6 +2778,7 @@ fn full_timeline_for_segments(
                 voice_eq: None,
                 volume: None,
                 speed_curve: None,
+                crop: None,
             })
         })
         .collect()
@@ -3411,6 +3413,7 @@ fn full_timeline_for_source_segments(
                 voice_eq: None,
                 volume: None,
                 speed_curve: None,
+                crop: None,
             })
         })
         .collect()
@@ -3592,6 +3595,7 @@ fn source_timeline_segments_for_import(
             voice_eq: segment.voice_eq,
             volume: segment.volume,
             speed_curve: segment.speed_curve,
+            crop: segment.crop,
         });
     }
 
@@ -3925,6 +3929,7 @@ pub(crate) fn append_cap_project_to_editor(
                 voice_eq: source_segment.voice_eq,
                 volume: source_segment.volume,
                 speed_curve: source_segment.speed_curve,
+                crop: source_segment.crop,
             });
         }
     }
@@ -4710,6 +4715,7 @@ mod tests {
             voice_eq: None,
             volume: None,
             speed_curve: None,
+            crop: None,
         }
     }
 

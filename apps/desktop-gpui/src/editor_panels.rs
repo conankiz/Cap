@@ -10187,6 +10187,41 @@ impl EditorWindow {
                     ),
             )
             .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.))
+                    .child(
+                        ui::Button::editor(
+                            &self.theme,
+                            SharedString::from(format!("crop-image-{index}")),
+                            ui::ButtonVariant::Gray,
+                            ui::ButtonSize::Md,
+                        )
+                        .icon("icons/crop.svg")
+                        .label(if self.object_crop_active() {
+                            tr::editor::object_crop::done()
+                        } else {
+                            tr::editor::object_crop::image()
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_crop(window, cx);
+                        })),
+                    )
+                    .children(segment.active_crop().map(|_| {
+                        ui::Button::editor(
+                            &self.theme,
+                            SharedString::from(format!("uncrop-image-{index}")),
+                            ui::ButtonVariant::Gray,
+                            ui::ButtonSize::Md,
+                        )
+                        .label(tr::editor::object_crop::reset())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.clear_selected_crop(window, cx);
+                        }))
+                    })),
+            )
+            .child(
                 ui::Button::editor(
                     &self.theme,
                     SharedString::from(format!("replace-image-{index}")),

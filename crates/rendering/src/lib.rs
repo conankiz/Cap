@@ -3,8 +3,10 @@ use cap_project::{
     AspectRatio, Camera, CameraShape, CameraXPosition, CameraYPosition, ClipOffsets,
     ClipTransitionType, CornerStyle, Crop, CursorEvents, CursorType, FrameConfiguration,
     FrameStyle, OverlayTrackKind, PaddingMode, ProjectConfiguration, ProjectStyleCache,
-    RecordingMeta, SceneMode, StudioRecordingMeta, TimelineFrameMapping, TimelineSource, XY,
+    RecordingMeta, SceneMode, StudioRecordingMeta, TimelineFrameMapping, TimelineSegment,
+    TimelineSource, XY,
 };
+use clip_crop::ClipWindow;
 use composite_frame::{ColorGradeUniformParams, CompositeVideoFrameUniforms};
 use core::f64;
 use cursor_interpolation::{
@@ -39,6 +41,7 @@ use tokio::sync::mpsc;
 pub mod audio_visualizer;
 pub mod camera3d;
 pub mod camera_picture;
+mod clip_crop;
 pub mod composite_frame;
 mod coord;
 pub mod cpu_yuv;
@@ -3769,6 +3772,12 @@ pub struct ProjectUniforms {
     /// Final placement of the outer display card (chrome included) in output
     /// px. Equals `display.target_bounds` when no frame is active.
     display_outer_bounds: [f32; 4],
+    /// What the clip's own crop leaves visible.
+    clip_window: Option<ClipWindow>,
+    /// The same for the clip a transition is leaving.
+    outgoing_clip_window: Option<ClipWindow>,
+    /// The part of the recording the project's own crop keeps.
+    recording_window: [f64; 4],
     interpolated_cursor: Option<InterpolatedCursorPosition>,
     pub prev_cursor: Option<InterpolatedCursorPosition>,
     /// 0..1 multiplier from clips that hide the cursor (with the fade at
@@ -4350,6 +4359,9 @@ impl MotionBlurDescriptor {
 pub struct FrameLayout {
     pub display: [f32; 4],
     pub display_content: [f32; 4],
+    /// Where the whole recording picture lies before a clip's own crop. In a
+    /// split scene it can reach past the pane that shows it.
+    pub clip_frame: [f32; 4],
     pub camera: Option<[f32; 4]>,
     pub output_size: [u32; 2],
     /// Only the caption layer measures its box, so this is filled in after
@@ -4394,6 +4406,7 @@ impl ProjectUniforms {
         FrameLayout {
             display: self.display_outer_bounds,
             display_content: self.display.target_bounds,
+            clip_frame: self.clip_frame(),
             camera: self.camera.as_ref().map(|c| c.target_bounds),
             output_size: [self.output_size.0, self.output_size.1],
             caption: None,
@@ -6500,6 +6513,24 @@ impl ProjectUniforms {
             _ => Vec::new(),
         };
 
+        let recording_window = clip_crop::recording_window(options, project);
+        let (clip_window, outgoing_clip_window) = shared_project
+            .timeline
+            .as_ref()
+            .and_then(|timeline| timeline.get_frame_mapping(timeline_time))
+            .map_or((None, None), |mapping| {
+                let window = |segment: &TimelineSegment| {
+                    ClipWindow::new(segment.active_crop()?, recording_window)
+                };
+                match mapping {
+                    TimelineFrameMapping::Single { source, .. }
+                    | TimelineFrameMapping::Hold { source, .. } => (window(source.segment), None),
+                    TimelineFrameMapping::Transition {
+                        outgoing, incoming, ..
+                    } => (window(incoming.segment), window(outgoing.segment)),
+                }
+            });
+
         Self {
             timeline_tail,
             black_background,
@@ -6514,6 +6545,9 @@ impl ProjectUniforms {
             frame_chrome,
             notch,
             display_outer_bounds,
+            clip_window,
+            outgoing_clip_window,
+            recording_window,
             project: styled_project,
             zoom,
             scene,
@@ -10957,7 +10991,7 @@ impl RendererLayers {
                 &constants.queue,
                 segment_frames,
                 constants.options.screen_size,
-                uniforms.display,
+                uniforms.visible_display(),
             );
         }
 
@@ -11168,7 +11202,7 @@ impl RendererLayers {
                 &constants.device,
                 &constants.queue,
                 segment_frames,
-                uniforms.display,
+                uniforms.visible_display(),
                 encoder,
             );
             let hidden_placeholder =
@@ -11572,30 +11606,45 @@ impl RendererLayers {
         }
 
         let target = session.current_texture().size();
+        let clip = uniforms.clip_scissor(target);
+        // The crop hides the picture and everything attached to it.
+        let hidden = clip.is_some_and(|[_, _, width, height]| width == 0 || height == 0);
+        let should_render_screen = should_render_screen && !hidden;
+        let should_render_cursor = should_render_cursor && !hidden;
+        // Without a frame the display is already shrunk to its visible part.
+        let display_clip = clip.filter(|_| uniforms.frame_chrome.is_some());
         if should_render_screen
             && self.frame.has_content()
             && let Some(frame) = &uniforms.frame_chrome
         {
-            frame
-                .composite
-                .draw_in_bounds(passes.pass(content_view!(), load), target, |pass| {
-                    self.frame.render(pass)
-                });
+            frame.composite.draw_clipped(
+                passes.pass(content_view!(), load),
+                target,
+                display_clip,
+                |pass| self.frame.render(pass),
+            );
         }
 
         if should_render_screen {
-            uniforms
-                .display
-                .draw_in_bounds(passes.pass(content_view!(), load), target, |pass| {
-                    self.display.render(pass)
-                });
+            uniforms.visible_display().draw_clipped(
+                passes.pass(content_view!(), load),
+                target,
+                display_clip,
+                |pass| self.display.render(pass),
+            );
         }
 
         if should_render_cursor {
             let pass = passes.pass(content_view!(), load);
+            if let Some([x, y, width, height]) = clip {
+                pass.set_scissor_rect(x, y, width, height);
+            }
             self.click_ripple.render(pass);
             if let Some(cursor) = &self.cursor {
                 cursor.render(pass);
+            }
+            if clip.is_some() {
+                pass.set_scissor_rect(0, 0, target.width, target.height);
             }
         }
 
@@ -11605,11 +11654,12 @@ impl RendererLayers {
             && self.notch.has_content()
             && let Some(notch) = &uniforms.notch
         {
-            notch
-                .composite
-                .draw_in_bounds(passes.pass(content_view!(), load), target, |pass| {
-                    self.notch.render(pass)
-                });
+            notch.composite.draw_clipped(
+                passes.pass(content_view!(), load),
+                target,
+                clip,
+                |pass| self.notch.render(pass),
+            );
         }
 
         if let Some(visualizer) = self
@@ -11952,6 +12002,7 @@ async fn produce_transition_texture(
         opaque: outgoing.render_display || incoming.render_display,
     };
     let layered = parameters.composite().is_layered();
+    let outgoing_uniforms = outgoing.uniforms.for_outgoing_clip();
 
     let mut outgoing_encoder =
         constants
@@ -11962,7 +12013,7 @@ async fn produce_transition_texture(
     layers
         .prepare_with_encoder(
             constants,
-            &outgoing.uniforms,
+            &outgoing_uniforms,
             &outgoing.segment_frames,
             outgoing.cursor,
             &mut outgoing_encoder,
@@ -11970,7 +12021,7 @@ async fn produce_transition_texture(
         )
         .await?;
     let outgoing_parts = if layered {
-        layers.transition_side_parts(&outgoing.uniforms)
+        layers.transition_side_parts(&outgoing_uniforms)
     } else {
         LayerParts::ALL
     };
@@ -11979,7 +12030,7 @@ async fn produce_transition_texture(
         &constants.queue,
         &mut outgoing_encoder,
         session,
-        &outgoing.uniforms,
+        &outgoing_uniforms,
         outgoing.render_display,
         outgoing_parts,
     )?;

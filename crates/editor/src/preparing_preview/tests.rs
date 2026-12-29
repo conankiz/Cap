@@ -151,6 +151,7 @@ fn rendered_frame_identity_and_latest_sequence_are_both_required() {
     assert!(is_current(&receiver, latest));
     let layout = FrameLayout {
         display_content: [0.0, 0.0, 160.0, 120.0],
+        clip_frame: [0.0, 0.0, 160.0, 120.0],
         display: [0.0, 0.0, 160.0, 120.0],
         camera: None,
         output_size: [160, 120],

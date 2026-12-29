@@ -4440,6 +4440,7 @@ mod tests {
                         voice_eq: None,
                         volume: None,
                         speed_curve: None,
+                        crop: None,
                     },
                     TimelineSegment {
                         recording_clip: 0,
@@ -4452,6 +4453,7 @@ mod tests {
                         voice_eq: None,
                         volume: None,
                         speed_curve: None,
+                        crop: None,
                     },
                     TimelineSegment {
                         recording_clip: 0,
@@ -4464,6 +4466,7 @@ mod tests {
                         voice_eq: None,
                         volume: None,
                         speed_curve: None,
+                        crop: None,
                     },
                     TimelineSegment {
                         recording_clip: 1,
@@ -4476,6 +4479,7 @@ mod tests {
                         voice_eq: None,
                         volume: None,
                         speed_curve: None,
+                        crop: None,
                     },
                     TimelineSegment {
                         recording_clip: 1,
@@ -4488,6 +4492,7 @@ mod tests {
                         voice_eq: None,
                         volume: None,
                         speed_curve: None,
+                        crop: None,
                     },
                     TimelineSegment {
                         recording_clip: 1,
@@ -4500,6 +4505,7 @@ mod tests {
                         voice_eq: None,
                         volume: None,
                         speed_curve: None,
+                        crop: None,
                     },
                 ],
                 transitions: Vec::new(),
@@ -5093,6 +5099,7 @@ mod tests {
             voice_eq: None,
             volume: None,
             speed_curve: None,
+            crop: None,
         }
     }
 

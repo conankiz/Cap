@@ -2258,6 +2258,14 @@ snap_to_ratios = "Snap to ratios"
 style_changed = "This Style changed while cropping. Cancel and reopen Crop."
 title = "Crop"
 
+[editor.object_crop]
+clip = "Crop this clip"
+done = "Done cropping"
+help = "Drag the edges or corners to hide what you don't need. Drag back out to restore it. Enter or Esc finishes."
+image = "Crop image"
+on = { text = "On", context = "Right of the Crop this clip row in the clip menu: this clip is cropped." }
+reset = { text = "Reset crop", context = "Button that shows the whole image or clip again." }
+
 [editor.panel]
 delete = "Delete"
 done = "Done"
@@ -3589,7 +3597,7 @@ title = "Pauses"
 audio_filter = { text = "Audio", context = "File type filter name in the audio file picker." }
 audio_segment_changed = "This audio segment changed. Select it and choose a replacement again."
 crop = "Crop"
-crop_tooltip = "Crop video"
+crop_tooltip = "Crop the selected clip or image, or the whole video when nothing is selected"
 no_room_for_3d_shot = "No room for another 3D shot"
 no_room_for_caption = "No room for another caption here"
 no_room_for_key = "No room for another key press here"

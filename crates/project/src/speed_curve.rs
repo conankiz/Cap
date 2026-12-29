@@ -395,6 +395,7 @@ mod tests {
                 end: *end,
                 timescale: SpeedCurve::new(&curve).map_or(1., |curve| curve.average_speed()),
                 speed_curve: (!curve.is_empty()).then_some(curve),
+                crop: None,
                 ..Default::default()
             });
         }

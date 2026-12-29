@@ -2256,6 +2256,14 @@ snap_to_ratios = "比率にスナップ"
 style_changed = "切り抜き中にこのスタイルが変更されました。キャンセルして切り抜きを開き直してください。"
 title = "切り抜き"
 
+[editor.object_crop]
+clip = "このクリップを切り抜く"
+done = "切り抜きを完了"
+help = "端や角をドラッグして不要な部分を隠します。外側に戻すと元に戻ります。Enter または Esc で完了します。"
+image = "画像を切り抜く"
+on = "オン"
+reset = "切り抜きをリセット"
+
 [editor.panel]
 delete = "削除"
 done = "完了"
@@ -3587,7 +3595,7 @@ title = "間"
 audio_filter = "音声"
 audio_segment_changed = "この音声セグメントは変更されました。選択して、もう一度置き換えるファイルを選んでください。"
 crop = "切り抜き"
-crop_tooltip = "動画を切り抜く"
+crop_tooltip = "選択したクリップや画像を切り抜きます。何も選択していないときは動画全体を切り抜きます"
 no_room_for_3d_shot = "別の3Dショットを入れる余地がありません"
 no_room_for_caption = "ここには字幕を追加する余地がありません"
 no_room_for_key = "ここには別のキー入力を置く場所がありません"
