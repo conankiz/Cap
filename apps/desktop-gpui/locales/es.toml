@@ -3501,8 +3501,10 @@ voice_eq = "EQ de voz"
 
 [editor.timeline.track]
 hide = "Ocultar pista"
+lock = "Bloquear pista"
 numbered = "Pista {number}"
 show = "Mostrar pista"
+unlock = "Desbloquear pista"
 audio = "Audio"
 captions = "Subtítulos"
 clip = "Clip"

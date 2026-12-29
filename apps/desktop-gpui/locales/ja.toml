@@ -3501,8 +3501,10 @@ voice_eq = "ボイスEQ"
 
 [editor.timeline.track]
 hide = "トラックを隠す"
+lock = "トラックをロック"
 numbered = "トラック {number}"
 show = "トラックを表示"
+unlock = "トラックのロックを解除"
 audio = "音声"
 captions = "字幕"
 clip = "クリップ"

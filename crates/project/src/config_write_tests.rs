@@ -109,6 +109,7 @@ fn shapes_survive_write_and_load() {
         },
     ];
     config.set_overlay_order(order.clone());
+    assert!(config.set_tracks_locked(&order[..1], true));
     config.write(project.path()).unwrap();
 
     let loaded = ProjectConfiguration::load(project.path()).unwrap();
@@ -125,6 +126,7 @@ fn shapes_survive_write_and_load() {
         shape
     );
     assert_eq!(loaded.overlay_order(), order);
+    assert_eq!(loaded.locked_tracks, order[..1]);
 }
 
 #[test]

@@ -94,7 +94,29 @@ impl EditorWindow {
         Some((segments, at))
     }
 
-    /// Whether another kind on the same row is in the way of `start..end`.
+    pub(crate) fn track_locked(&self, kind: TrackKind, lane: u32) -> bool {
+        kind.overlay_track(lane)
+            .is_some_and(|track| self.project.track_locked(track))
+    }
+
+    /// `selection` without what sits on locked tracks.
+    pub(super) fn without_locked(&self, mut selection: Selection) -> Option<Selection> {
+        if let Some(timeline) = self.project.timeline.as_ref()
+            && !self.project.locked_tracks.is_empty()
+        {
+            selection.indices.retain(|index| {
+                edits::overlay_segment_lane(timeline, selection.track, *index)
+                    .is_none_or(|lane| !self.track_locked(selection.track, lane))
+            });
+            if selection.indices.is_empty() {
+                return None;
+            }
+        }
+        Some(selection)
+    }
+
+    /// Whether the track is locked, or another kind on the same row is in the
+    /// way of `start..end`.
     pub(crate) fn row_guest_blocks(
         &self,
         kind: TrackKind,
@@ -102,9 +124,11 @@ impl EditorWindow {
         start: f64,
         end: f64,
     ) -> bool {
-        self.row_guest_spans(kind, lane)
-            .iter()
-            .any(|(from, to)| *from < end && start < *to)
+        self.track_locked(kind, lane)
+            || self
+                .row_guest_spans(kind, lane)
+                .iter()
+                .any(|(from, to)| *from < end && start < *to)
     }
 
     pub(crate) fn row_guest_spans(&self, kind: TrackKind, lane: u32) -> Vec<(f64, f64)> {
@@ -202,6 +226,9 @@ impl EditorWindow {
             return None;
         }
         let track = row.kind.overlay_track(row.lane)?;
+        if self.row_locked(row) {
+            return None;
+        }
         let taken: Vec<(f64, f64)> = self
             .shared_row_segments(row)
             .0
@@ -380,6 +407,97 @@ impl EditorWindow {
                             cx,
                         );
                         this.note_edit("toggle-track", Some(row.kind));
+                    }),
+                )
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn row_locked(&self, row: TrackRow) -> bool {
+        self.timeline
+            .row_tracks(row)
+            .any(|track| self.track_locked(track.kind, track.lane))
+    }
+
+    pub(super) fn toggle_row_lock(
+        &mut self,
+        row: TrackRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let locked = !self.row_locked(row);
+        let tracks: Vec<cap_project::OverlayTrack> = self
+            .timeline
+            .row_tracks(row)
+            .filter_map(|track| track.kind.overlay_track(track.lane))
+            .collect();
+        let held = self.held_selections().to_vec();
+        self.edit_timeline_project(
+            |project| project.set_tracks_locked(&tracks, locked),
+            window,
+            cx,
+        );
+        self.hold_selections(held, cx);
+        self.note_edit("lock-track", Some(row.kind));
+    }
+
+    /// The row's lock, beside its show or hide toggle.
+    pub(super) fn render_row_lock(
+        &self,
+        row: TrackRow,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let config = self.project.timeline.as_ref()?;
+        self.timeline
+            .row_tracks(row)
+            .filter_map(|track| track.kind.overlay_track(track.lane))
+            .find_map(|track| edits::overlay_lane_enabled(config, track))?;
+        let locked = self.row_locked(row);
+        let theme = crate::theme::Theme::dark();
+        let label = if locked {
+            tr::editor::timeline::track::unlock()
+        } else {
+            tr::editor::timeline::track::lock()
+        };
+        let (kind, lane) = (row.kind, row.lane);
+        Some(
+            div()
+                .id(gpui::ElementId::NamedInteger(
+                    "track-lock".into(),
+                    (kind as usize as u64) << 16 | lane as u64,
+                ))
+                .debug_selector(move || format!("track-lock-{kind:?}-{lane}"))
+                .absolute()
+                .left(px(TRACK_GUTTER - 68.))
+                .top(px((self.timeline.track_height() - 20.) / 2.))
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .cursor_pointer()
+                .hover(|style| style.bg(Hsla::from(theme.editor.ctl_hover)))
+                .tooltip_show_delay(ui::TOOLTIP_SHOW_DELAY)
+                .tooltip(move |_, cx| ui::Tooltip::new(&theme, label).view(cx))
+                .child(
+                    svg()
+                        .path(if locked {
+                            "icons/lock.svg"
+                        } else {
+                            "icons/lock-open.svg"
+                        })
+                        .size(px(13.))
+                        .text_color(if locked {
+                            Hsla::from(theme.editor.accent)
+                        } else {
+                            Hsla::from(theme.editor.text_3)
+                        }),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.toggle_row_lock(row, window, cx);
                     }),
                 )
                 .into_any_element(),

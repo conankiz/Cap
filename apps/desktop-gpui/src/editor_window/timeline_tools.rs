@@ -254,7 +254,10 @@ impl EditorWindow {
             let secs_per_pixel = self.secs_per_pixel(self.timeline_width(window));
             let group = rows
                 .map(|rows| Self::segments_in(&self.timeline, &rows, start, end, secs_per_pixel))
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|selection| self.without_locked(selection))
+                .collect();
             self.range.group = group;
             self.range.marquee = anchor_y.map(|anchor_y| Marquee {
                 start,
@@ -372,7 +375,11 @@ impl EditorWindow {
         }
     }
 
-    pub(super) fn hold_selections(&mut self, mut held: Vec<Selection>, cx: &mut Context<Self>) {
+    pub(super) fn hold_selections(&mut self, held: Vec<Selection>, cx: &mut Context<Self>) {
+        let mut held: Vec<Selection> = held
+            .into_iter()
+            .filter_map(|selection| self.without_locked(selection))
+            .collect();
         if held.len() < 2 {
             self.set_selection(held.pop(), cx);
             return;

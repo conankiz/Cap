@@ -3503,8 +3503,10 @@ voice_eq = "Voice EQ"
 
 [editor.timeline.track]
 hide = "Hide track"
+lock = "Lock track"
 numbered = { text = "Track {number}", context = "Name of a timeline row. {number} counts up from the video at the bottom." }
 show = "Show track"
+unlock = "Unlock track"
 audio = "Audio"
 captions = "Captions"
 clip = { text = "Clip", context = "Track picker name for the video track." }

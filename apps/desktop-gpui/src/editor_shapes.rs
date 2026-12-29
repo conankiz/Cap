@@ -884,7 +884,10 @@ impl EditorWindow {
             .overlay_tracks()
             .into_iter()
             .rev()
-            .filter(|track| track.kind == cap_project::OverlayTrackKind::Shape)
+            .filter(|track| {
+                track.kind == cap_project::OverlayTrackKind::Shape
+                    && !self.project.track_locked(*track)
+            })
         {
             order.extend(
                 segments
@@ -929,9 +932,12 @@ impl EditorWindow {
                     && point.y <= rect.y + rect.h
             })
         };
-        order[..position].iter().any(|above| match above.kind {
-            cap_project::OverlayTrackKind::Text => {
-                timeline
+        let unlocked = |track: &&cap_project::OverlayTrack| !self.project.track_locked(**track);
+        order[..position]
+            .iter()
+            .filter(unlocked)
+            .any(|above| match above.kind {
+                cap_project::OverlayTrackKind::Text => timeline
                     .text_segments
                     .iter()
                     .enumerate()
@@ -941,10 +947,8 @@ impl EditorWindow {
                             && time >= segment.start
                             && time < segment.end
                             && contains(CanvasSelection::Text(index))
-                    })
-            }
-            cap_project::OverlayTrackKind::Image => {
-                timeline
+                    }),
+                cap_project::OverlayTrackKind::Image => timeline
                     .image_segments
                     .iter()
                     .enumerate()
@@ -953,10 +957,8 @@ impl EditorWindow {
                             && segment.is_active_at(time)
                             && segment.opacity > 0.
                             && contains(CanvasSelection::Image(index))
-                    })
-            }
-            cap_project::OverlayTrackKind::Mask => {
-                timeline
+                    }),
+                cap_project::OverlayTrackKind::Mask => timeline
                     .mask_segments
                     .iter()
                     .enumerate()
@@ -966,10 +968,9 @@ impl EditorWindow {
                             && time >= segment.start
                             && time < segment.end
                             && contains(CanvasSelection::Mask(index))
-                    })
-            }
-            cap_project::OverlayTrackKind::Shape => false,
-        })
+                    }),
+                cap_project::OverlayTrackKind::Shape => false,
+            })
     }
 
     fn shape_canvas(&self) -> Option<(Bounds<Pixels>, Px)> {

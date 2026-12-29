@@ -3758,6 +3758,7 @@ impl EditorWindow {
     pub(crate) fn project_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A marquee group holds segment indices, which any edit can shift.
         self.range.group.clear();
+        self.project.unlock_empty_tracks();
         self.project_changed_inner(true, window, cx);
     }
 
@@ -6365,6 +6366,7 @@ impl EditorWindow {
 
     /// `setEditorState("timeline", "selection", ...)`.
     pub(crate) fn set_selection(&mut self, selection: Option<Selection>, cx: &mut Context<Self>) {
+        let selection = selection.and_then(|selection| self.without_locked(selection));
         if !self.range.group.is_empty() {
             self.range.group.clear();
             self.timeline_view.update(cx, |_, cx| cx.notify());
@@ -6531,6 +6533,9 @@ impl EditorWindow {
             self.view.transform,
             total,
         );
+        if self.track_locked(kind, lane) {
+            return;
+        }
         // The whole geometry of the press, so a scripted click's predicted
         // seconds can be checked against what the app actually resolved.
         tracing::debug!(
@@ -8924,6 +8929,11 @@ impl EditorWindow {
         let position = self.view.transform.position;
         let (TrackRow { kind, lane }, hit) =
             self.row_hit(TrackRow { kind, lane }, x, secs_per_pixel);
+        let hit = if self.track_locked(kind, lane) {
+            Hit::Empty
+        } else {
+            hit
+        };
 
         let hovered = match hit {
             Hit::Body { index } | Hit::Handle { index, .. } => Some((kind, lane, index)),
@@ -11555,13 +11565,18 @@ impl EditorWindow {
         let viewport_width = self.timeline_width(window);
         let secs_per_pixel = self.secs_per_pixel(viewport_width);
         let x = self.content_x(f32::from(event.position.x));
-        let (TrackRow { kind, .. }, hit) = self.row_hit(TrackRow { kind, lane }, x, secs_per_pixel);
+        let (TrackRow { kind, lane }, hit) =
+            self.row_hit(TrackRow { kind, lane }, x, secs_per_pixel);
         cx.stop_propagation();
         self.range.menu = None;
         let (Hit::Body { index } | Hit::Handle { index, .. }) = hit else {
             self.open_timeline_menu(event.position, window, cx);
             return;
         };
+        if self.track_locked(kind, lane) {
+            self.open_timeline_menu(event.position, window, cx);
+            return;
+        }
         if self
             .range
             .group
@@ -15222,6 +15237,7 @@ impl EditorWindow {
             // one lane, and zoom/3D/scene offer "Clear all" once they have
             // segments. The clip row has none.
             let delete_label = match kind {
+                _ if self.row_locked(*row) => None,
                 TrackKind::Clip => None,
                 TrackKind::Caption | TrackKind::Keyboard => {
                     Some(tr::editor::window::track::delete())
@@ -15318,6 +15334,7 @@ impl EditorWindow {
                     .when(reorder_source, |this| this.opacity(0.45))
                     .children(self.render_row_drop(row_index, viewport_width))
                     .children(self.render_row_visibility(*row, cx))
+                    .children(self.render_row_lock(*row, cx))
                     .children(insertion_before.map(|before| {
                         div()
                             .absolute()
@@ -20444,6 +20461,82 @@ mod tests {
 
                 editor.undo(window, cx);
                 assert_eq!(counts(editor), (3, 2, 2), "one step brings all back");
+            });
+        }
+
+        #[gpui::test]
+        fn a_locked_track_is_left_alone(cx: &mut gpui::TestAppContext) {
+            let (editor, cx) = split_clip(cx);
+            editor.update_in(cx, |editor, window, cx| {
+                let mut config = editor.project.clone();
+                let timeline = config.timeline.as_mut().unwrap();
+                timeline.zoom_segments = serde_json::from_value(serde_json::json!([
+                    { "start": 1.0, "end": 4.0, "amount": 2.0, "mode": "auto" }
+                ]))
+                .unwrap();
+                timeline.text_segments = serde_json::from_value(serde_json::json!([
+                    { "start": 1.0, "end": 4.0 },
+                    { "start": 1.0, "end": 4.0, "track": 1 }
+                ]))
+                .unwrap();
+                editor.set_project(config, window, cx);
+                let row = TrackRow {
+                    kind: TrackKind::Text,
+                    lane: 1,
+                };
+                let clip = Selection::single(TrackKind::Clip, 0);
+
+                editor.set_selection(Some(clip.clone()), cx);
+                editor.toggle_row_lock(row, window, cx);
+                assert!(editor.row_locked(row));
+                assert_eq!(editor.selection, Some(clip.clone()));
+                assert!(editor.row_guest_blocks(TrackKind::Text, 1, 6., 8.));
+                assert!(!editor.row_guest_blocks(TrackKind::Text, 0, 6., 8.));
+
+                editor.set_selection(Some(Selection::single(TrackKind::Text, 1)), cx);
+                assert!(editor.selection.is_none());
+                editor.set_selection(
+                    Some(Selection {
+                        track: TrackKind::Text,
+                        indices: vec![0, 1],
+                    }),
+                    cx,
+                );
+                assert_eq!(
+                    editor.selection,
+                    Some(Selection::single(TrackKind::Text, 0))
+                );
+                editor.hold_selections(
+                    vec![
+                        Selection::single(TrackKind::Zoom, 0),
+                        Selection::single(TrackKind::Text, 1),
+                    ],
+                    cx,
+                );
+                assert_eq!(
+                    editor.held_selections(),
+                    [Selection::single(TrackKind::Zoom, 0)]
+                );
+
+                editor.set_selection(Some(clip), cx);
+                editor.toggle_row_lock(row, window, cx);
+                assert!(!editor.row_locked(row));
+                editor.set_selection(Some(Selection::single(TrackKind::Text, 1)), cx);
+                assert!(editor.selection.is_some());
+
+                editor.toggle_row_lock(row, window, cx);
+                editor.edit(
+                    |timeline| {
+                        timeline.text_segments.truncate(1);
+                        true
+                    },
+                    window,
+                    cx,
+                );
+                assert!(
+                    editor.project.locked_tracks.is_empty(),
+                    "a track with nothing on it does not lock what comes next"
+                );
             });
         }
 

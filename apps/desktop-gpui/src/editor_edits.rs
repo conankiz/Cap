@@ -1370,6 +1370,12 @@ pub fn delete_track_lane_and_order(
             }
         }
         project.overlay_rows.retain(|row| row.len() > 1);
+        project.locked_tracks.retain(|track| *track != deleted);
+        for track in &mut project.locked_tracks {
+            if track.kind == deleted.kind && track.track > deleted.track {
+                track.track -= 1;
+            }
+        }
     }
     let order_changed = next_order.is_some_and(|order| {
         if project.overlay_order() == order.as_slice() {
@@ -1511,7 +1517,7 @@ fn place_on_lane<T: TrackSegmentOps>(
     at
 }
 
-fn overlay_segment_lane(
+pub fn overlay_segment_lane(
     timeline: &TimelineConfiguration,
     kind: TrackKind,
     index: usize,
@@ -7254,6 +7260,7 @@ mod style_image_tests {
 
         assert!(reorder_overlay_row(&mut project, &available, &[image], 0));
         assert_eq!(project.overlay_order, [image, text, mask]);
+        assert!(project.set_tracks_locked(&[image, mask], true));
         assert!(delete_track_lane_and_order(
             &mut project,
             &available,
@@ -7272,6 +7279,16 @@ mod style_image_tests {
                     track: 1,
                 },
                 text,
+                mask
+            ]
+        );
+        assert_eq!(
+            project.locked_tracks,
+            [
+                cap_project::OverlayTrack {
+                    kind: cap_project::OverlayTrackKind::Image,
+                    track: 1,
+                },
                 mask
             ]
         );

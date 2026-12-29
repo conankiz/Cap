@@ -3968,6 +3968,10 @@ pub struct ProjectConfiguration {
     /// the editor reads it: the video stacks tracks by `overlay_order`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overlay_rows: Vec<Vec<OverlayTrack>>,
+    /// Overlay tracks the editor keeps from being selected or moved. The video
+    /// draws them like any other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked_tracks: Vec<OverlayTrack>,
     pub captions: Option<CaptionsData>,
     pub keyboard: Option<KeyboardData>,
     pub clips: Vec<ClipConfiguration>,
@@ -4094,6 +4098,7 @@ impl Default for ProjectConfiguration {
             overlay_order: Vec::new(),
             overlay_order_with_shapes: Vec::new(),
             overlay_rows: Vec::new(),
+            locked_tracks: Vec::new(),
             captions: Default::default(),
             keyboard: Default::default(),
             clips: Default::default(),
@@ -4241,6 +4246,7 @@ impl ProjectConfiguration {
         preset.overlay_order = self.overlay_order.clone();
         preset.overlay_order_with_shapes = self.overlay_order_with_shapes.clone();
         preset.overlay_rows = self.overlay_rows.clone();
+        preset.locked_tracks = self.locked_tracks.clone();
         preset.clips = self.clips.clone();
         preset.markers = self.markers.clone();
         preset.camera_picture = self.camera_picture.clone();
@@ -4264,6 +4270,29 @@ impl ProjectConfiguration {
             .find(|row| row.contains(&track))
             .cloned()
             .unwrap_or_else(|| vec![track])
+    }
+
+    pub fn track_locked(&self, track: OverlayTrack) -> bool {
+        self.locked_tracks.contains(&track)
+    }
+
+    pub fn set_tracks_locked(&mut self, tracks: &[OverlayTrack], locked: bool) -> bool {
+        let before = self.locked_tracks.clone();
+        self.locked_tracks.retain(|track| !tracks.contains(track));
+        if locked {
+            self.locked_tracks.extend_from_slice(tracks);
+        }
+        self.locked_tracks != before
+    }
+
+    /// Drops the lock of every track that has nothing left on it, so a new
+    /// item that reuses the track starts out free.
+    pub fn unlock_empty_tracks(&mut self) {
+        if self.locked_tracks.is_empty() {
+            return;
+        }
+        let used = self.overlay_tracks();
+        self.locked_tracks.retain(|track| used.contains(track));
     }
 
     pub fn has_overlay_order(&self) -> bool {

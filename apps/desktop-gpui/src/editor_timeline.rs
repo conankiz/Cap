@@ -72,7 +72,7 @@ pub const TIMELINE_PADDING: f32 = 11.;
 pub const TIMELINE_TOP_PADDING: f32 = 9.;
 pub const TIMELINE_BOTTOM_PADDING: f32 = 11.;
 pub const TRACK_GUTTER_GAP: f32 = 8.;
-pub const TRACK_GUTTER: f32 = 136.;
+pub const TRACK_GUTTER: f32 = 156.;
 pub const TRACK_ICON_WIDTH: f32 = TRACK_GUTTER - TRACK_GUTTER_GAP;
 pub const TIMELINE_HEADER_HEIGHT: f32 = 34.;
 /// The playhead's head sits on the ruler's ticks, clear of the timecodes under
@@ -145,7 +145,7 @@ const TIMECODE_FPS: u64 = 60;
 /// The gutter cell: a 22px tile at 4px of left padding, then the label.
 /// Room kept right of the label for the lane's delete button, which sits
 /// 24px in from the gutter's edge, so a label never runs under it.
-const TRACK_DELETE_CLEARANCE: f32 = 50.;
+const TRACK_DELETE_CLEARANCE: f32 = 70.;
 const TRACK_NAME_INSET: f32 = 28.;
 /// How far a paused hold's well sits in from the clip's edges and its own.
 const HOLD_INSET_X: f32 = 3.;
@@ -5282,7 +5282,7 @@ mod tests {
             )
             .1
         };
-        assert_eq!(interval(512.), 5.);
+        assert_eq!(interval(512.), 6.);
         assert_eq!(interval(1024.), 2.);
     }
 
@@ -5543,14 +5543,14 @@ mod tests {
     // -- Geometry -----------------------------------------------------------
 
     /// The editor's default width: 1275 minus 16 (slot), 24 (the card's
-    /// hairline and padding), 4 (`pr-1`) and 136 (gutter) = 1095px of track
-    /// content starting at x = 156, with the ruler's own strip four pixels
+    /// hairline and padding), 4 (`pr-1`) and 156 (gutter) = 1075px of track
+    /// content starting at x = 176, with the ruler's own strip four pixels
     /// wider.
     #[test]
     fn the_content_column_carries_the_scroll_bodys_padding() {
-        assert_eq!(content_width(1275.), 1095.);
-        assert_eq!(ruler_width(1275.), 1099.);
-        assert_eq!(content_left(), 156.);
+        assert_eq!(content_width(1275.), 1075.);
+        assert_eq!(ruler_width(1275.), 1079.);
+        assert_eq!(content_left(), 176.);
     }
 
     #[test]

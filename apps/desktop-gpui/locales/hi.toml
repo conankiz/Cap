@@ -3501,8 +3501,10 @@ voice_eq = "वॉइस EQ"
 
 [editor.timeline.track]
 hide = "ट्रैक छिपाएँ"
+lock = "ट्रैक लॉक करें"
 numbered = "ट्रैक {number}"
 show = "ट्रैक दिखाएँ"
+unlock = "ट्रैक अनलॉक करें"
 audio = "ऑडियो"
 captions = "कैप्शन"
 clip = "क्लिप"

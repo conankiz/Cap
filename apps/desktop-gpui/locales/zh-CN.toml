@@ -3501,8 +3501,10 @@ voice_eq = "人声 EQ"
 
 [editor.timeline.track]
 hide = "隐藏轨道"
+lock = "锁定轨道"
 numbered = "轨道 {number}"
 show = "显示轨道"
+unlock = "解锁轨道"
 audio = "音频"
 captions = "字幕"
 clip = "片段"

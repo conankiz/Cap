@@ -1760,7 +1760,11 @@ impl EditorWindow {
         let time = self.preview_or_playhead();
         let overlay_order = self.project.overlay_tracks();
         if let Some(timeline) = self.project.timeline.as_ref() {
-            for track in overlay_order.iter().rev() {
+            for track in overlay_order
+                .iter()
+                .rev()
+                .filter(|track| !self.project.track_locked(**track))
+            {
                 match track.kind {
                     OverlayTrackKind::Mask => {
                         for (index, segment) in timeline
@@ -3263,7 +3267,46 @@ fn image_resize_rect(
     }
 }
 
+/// Whether an image box leaves nothing of the video box free to press.
+fn image_covers(image: NormRect, video: NormRect) -> bool {
+    const SLACK: f64 = 0.005;
+    image.x <= video.x.max(0.) + SLACK
+        && image.y <= video.y.max(0.) + SLACK
+        && image.x + image.w >= (video.x + video.w).min(1.) - SLACK
+        && image.y + image.h >= (video.y + video.h).min(1.) - SLACK
+}
+
 impl EditorWindow {
+    /// While the video is what is selected, a press on it moves it even under
+    /// an image that covers all of it, such as a frame with a hole in the
+    /// middle. A smaller image on the video still takes its own presses.
+    fn video_takes_press(
+        &self,
+        image: NormRect,
+        canvas: (f64, f64),
+        rotation: f64,
+        point: (f64, f64),
+    ) -> bool {
+        const HANDLE_REACH: f64 = 6.;
+        let video_selected = match self.canvas_selection {
+            Some(selected) => selected == CanvasSelection::Display,
+            None => self
+                .selection
+                .as_ref()
+                .is_some_and(|selection| selection.track == TrackKind::Clip),
+        };
+        if !video_selected || !self.show_display() || rotation.rem_euclid(180.) > 0.01 {
+            return false;
+        }
+        self.display_rect().is_some_and(|video| {
+            image_covers(image, video)
+                && point.0 >= video.x * canvas.0 - HANDLE_REACH
+                && point.0 <= (video.x + video.w) * canvas.0 + HANDLE_REACH
+                && point.1 >= video.y * canvas.1 - HANDLE_REACH
+                && point.1 <= (video.y + video.h) * canvas.1 + HANDLE_REACH
+        })
+    }
+
     fn render_image_box(
         &self,
         index: usize,
@@ -3294,7 +3337,9 @@ impl EditorWindow {
                     f64::from(f32::from(event.position.x - bounds.origin.x)),
                     f64::from(f32::from(event.position.y - bounds.origin.y)),
                 );
-                this.set_canvas_hover(element, image_hit(rect, size, rotation, point), cx);
+                let hit = image_hit(rect, size, rotation, point)
+                    && !this.video_takes_press(rect, size, rotation, point);
+                this.set_canvas_hover(element, hit, cx);
             }))
             .on_mouse_down(
                 MouseButton::Left,
@@ -3306,7 +3351,9 @@ impl EditorWindow {
                         f64::from(f32::from(event.position.x - bounds.origin.x)),
                         f64::from(f32::from(event.position.y - bounds.origin.y)),
                     );
-                    if image_hit(rect, size, rotation, point) {
+                    if image_hit(rect, size, rotation, point)
+                        && !this.video_takes_press(rect, size, rotation, point)
+                    {
                         cx.stop_propagation();
                         this.begin_canvas_move(element, event, window, cx);
                     }
@@ -3373,6 +3420,23 @@ impl EditorWindow {
 #[cfg(test)]
 mod style_image_tests {
     use super::*;
+
+    #[test]
+    fn only_an_image_over_the_whole_visible_video_covers_it() {
+        let rect = |x, y, w, h| NormRect { x, y, w, h };
+        let frame = rect(0., 0., 1., 1.);
+        assert!(image_covers(frame, rect(0.05, 0.3, 0.9, 0.3)));
+        assert!(image_covers(frame, rect(-0.8, 0., 2.6, 1.)));
+        assert!(image_covers(
+            rect(0.002, 0., 0.996, 1.),
+            rect(0., 0.3, 1., 0.3)
+        ));
+        assert!(!image_covers(
+            rect(0.7, 0.32, 0.2, 0.1),
+            rect(0.05, 0.3, 0.9, 0.3)
+        ));
+        assert!(!image_covers(rect(0., 0.5, 1., 0.5), frame));
+    }
 
     #[test]
     fn style_image_rotated_hit_excludes_empty_bounding_box_corners() {

@@ -3501,8 +3501,10 @@ voice_eq = "Stimm-EQ"
 
 [editor.timeline.track]
 hide = "Spur ausblenden"
+lock = "Spur sperren"
 numbered = "Spur {number}"
 show = "Spur einblenden"
+unlock = "Spur entsperren"
 audio = "Audio"
 captions = "Untertitel"
 clip = "Clip"
